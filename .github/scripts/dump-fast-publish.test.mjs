@@ -389,6 +389,14 @@ test('generation ordering rejects stale writes and same-generation conflicts', (
   assert.throws(() => mergeActionsUser({ ...origin(), fastGeneration: 'bad' }, fast('3'), '3'), /fastGeneration/);
 });
 
+test('slow merge drops frozen user.plays from the current R2 user', () => {
+  const current = { user: { name: 'o', plays: [{ timestamp: 'old' }] } };
+  const result = mergeSlowUser(current, { user: { name: 'n' } });
+  assert.equal(Object.hasOwn(result.user, 'plays'), false);
+  assert.equal(result.user.name, 'n');
+  assert.deepEqual(current.user, { name: 'o', plays: [{ timestamp: 'old' }] });
+});
+
 test('Actions captured generation preserves newer current scores and slow merge uses allowlist', () => {
   const current = { ...origin('8'), persona: 'current', extension: 9 };
   const saved = mergeActionsUser(current, { ...fast('7', 7), persona: 'local', extension: 0 }, '7');

@@ -67,7 +67,8 @@ export function mergeSlowUser(current, local) {
   const out = { ...current };
   for (const field of SLOW_FIELDS) {
     if (!own(local, field)) continue;
-    if (field === 'user' && object(current.user) && object(local.user)) out.user = { ...current.user, ...local.user };
+    // user.plays 는 2026-10-25 부터 R2 plays/{id}.json 이 정본 — 옛 R2 user 의 동결된 plays 를 병합으로 되살리지 않는다.
+    if (field === 'user' && object(current.user) && object(local.user)) { out.user = { ...current.user, ...local.user }; delete out.user.plays; }
     else out[field] = local[field];
   }
   return out;
