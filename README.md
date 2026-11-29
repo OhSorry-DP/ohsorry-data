@@ -125,6 +125,13 @@ https://data.iidx.in/version.json
 
 ## 변경 이력
 
+### 2026-11-29 — user.json R2 병합에서 동결된 user.plays 를 되살리지 않음
+
+- 증상: 11-22 수정(select 에서 plays 제외) 뒤에도 R2 `user/{id}.json` 에 `user.plays`(마지막 2026-10-25)가 남아, 리모트 Play Log 가 INF 응답 전·plays 없는 응답일 때 10월 25일 기록을 보였다.
+- 원인: R2 에 쓰기 직전 `mergeSlowUser`(`dump-fast-publish.mjs`)가 `user` 를 `{ ...current.user, ...local.user }` 로 얕게 병합해, 새 덤프에 없는 `plays` 키가 옛 R2 객체에서 그대로 남았다. 경로: `dump-user.mjs` HIST 가드 쓰기·`r2-repersona.mjs`.
+- 수정: `mergeSlowUser` 가 user 병합 뒤 `plays` 를 지운다. 다음 dump-user(업로드)·repersona 때 그 유저의 user.json 에서 `user.plays` 가 사라진다. 최근 플레이 정본은 R2 `plays/{id}.json`.
+- 검증: `dump-fast-publish` 31 통과·1 실패(`CLI import is inert…`, 수정 전과 같음), 새 시험 `slow merge drops frozen user.plays from the current R2 user` 추가. 변이(삭제 제거) 시 새 시험만 실패. 스크립트 전체 실패 파일은 `dump-fast-publish`·`refresh-missing-songs` 로 수정 전과 같다.
+
 ### 2026-11-23 — SP 도달 NPS (배포 완료)
 
 - `spReachNpsFor`와 덤프·백필에 SP 건반·스크 도달 NPS를 연결하고 실패 시 이전 값을 보존한다. SLOW 필드와 Edge 골격 null도 대응한다. 전체 테스트 735/735. 상세는 [공통 페이즈](../docs/phases/phase-sp-reach-nps-20261122/README.md).
