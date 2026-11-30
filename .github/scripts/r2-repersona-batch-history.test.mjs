@@ -10,7 +10,7 @@ const songs = [{ song_id: 101, title: 'TEST', textage_song_id: 'test', series_no
 function resources() { return { textageMeta: { songs: { test: { title: 'TEST', notes: { DA: 1000, SA: 1000 }, levels: { DA: 12, SA: 12 } } } },
   ratingJson: { ratings: {}, rateStar: { scale: 1 }, spRateStar: {} }, ereterData: { charts: [], players: {} }, cpiData: [], norm: x => x,
   featScores: {}, spFeatScores: {}, onlyOSR2eLib: { inferEreter: () => ({ ereterStar: 8, ohsorryStar: 9 }) },
-  userRateStarLib: { inferUserRStar: () => ({ rStar: 10 }) }, spSkillLib: { computeSpStarGuarded: () => ({ cpiInt: 11, starRounded: 12 }) },
+  userRateStarLib: { inferUserRStar: () => ({ rStar: 10 }) }, spSkillLib: { computeSpStarGuarded: () => ({ cpiInt: 11, star: 12, starRounded: 12 }) },
   spUserRateStarLib: { inferSpUserRStar: () => ({ status: 'ok', rStar: 13, modelId: 'm', formulaVersion: 1 }) },
   patternScoreKernelLib: { computePatternScoreKernel: () => ({ matched: 1, vec: { NOTES: 2 } }) } }; }
 function harness(ids, behavior = {}) {

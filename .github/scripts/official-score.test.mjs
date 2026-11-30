@@ -86,7 +86,7 @@ test('SP guarded star receives identity-preserving charts and maps finite CPI/st
   const R = baseR({ cpiData: master, spSkillLib: { computeSpStarGuarded: (plays, rows, opts) => { playsSeen = plays; return direct = sp.computeSpStarGuarded(plays, rows, opts); } } });
   const inputs = { dpCharts: [], dp: [], sp: master.map((r) => ({ title: r.title, diff: 3, lamp: 7, textage_song_id: r.textageId, variant: r.variant, key: r.key, game_level: 12 })), spRateRows: [] };
   const out = calculateOfficialScores({ id: 'x', inputs, R, previousUser: {} });
-  assert.equal(playsSeen[0].textageId, 'id0'); assert.equal(out.userFields.sp_cpi, direct.cpiInt); assert.equal(out.userFields.sp_star, direct.starRounded);
+  assert.equal(playsSeen[0].textageId, 'id0'); assert.equal(out.userFields.sp_cpi, direct.cpiInt); assert.equal(out.userFields.sp_star, Number(direct.star.toFixed(2)));
 });
 
 test('official DP/SP entries use kernel score rate and preserve style-specific nulls', () => {

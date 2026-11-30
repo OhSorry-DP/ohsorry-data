@@ -22,7 +22,7 @@ function officialResources(capture = {}) {
     featScores: {}, spFeatScores: {},
     onlyOSR2eLib: { inferEreter(charts) { capture.dpCharts = charts; return { ereterStar: 8, ohsorryStar: 9 }; } },
     userRateStarLib: { inferUserRStar(charts) { capture.rCharts = charts; return { rStar: 10 }; } },
-    spSkillLib: { computeSpStarGuarded() { return { cpiInt: 11, starRounded: 12 }; } },
+    spSkillLib: { computeSpStarGuarded() { return { cpiInt: 11, star: 12, starRounded: 12 }; } },
     spUserRateStarLib: { inferSpUserRStar(rows, _seed, opts) {
       capture.spCalls = (capture.spCalls || 0) + 1;
       capture.spRows = rows; capture.prevSp = opts.prev;

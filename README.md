@@ -125,6 +125,13 @@ https://data.iidx.in/version.json
 
 ## 변경 이력
 
+### 2026-11-30 — SP★(sp_star) 를 소수 둘째 자리까지 저장
+
+- 증상: user.json 의 `sp_star` 가 소수 첫째 자리까지만 올라갔다.
+- 원인: `official-score.mjs` 가 커널의 `starRounded`(`onlyOSR.js` 에서 `Math.round(star*10)/10`)를 그대로 썼다. DP `star`·`r_star`·`sp_r_star` 는 이 파일에서 따로 `round(x, n)` 하는데 `sp_star` 만 빠져 있었다.
+- 수정: `sp_star = round(spResult.star, 2)`. 커널(onlyOSR·spSkillCpi)은 건드리지 않았다. 기존 user.json 은 다음 dump-user·repersona 때 바뀐다. Supabase `users.sp_star`(`numeric(4,1)`)에는 이 값을 쓰지 않는다.
+- 검증: 스크립트 테스트 553/553. repersona 시험 두 곳의 목업에 `star` 를 추가했다.
+
 ### 2026-11-29 — user.json R2 병합에서 동결된 user.plays 를 되살리지 않음
 
 - 증상: 11-22 수정(select 에서 plays 제외) 뒤에도 R2 `user/{id}.json` 에 `user.plays`(마지막 2026-10-25)가 남아, 리모트 Play Log 가 INF 응답 전·plays 없는 응답일 때 10월 25일 기록을 보였다.

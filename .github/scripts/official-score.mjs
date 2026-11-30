@@ -92,9 +92,9 @@ export function calculateOfficialScores({ id, inputs, R, previousUser, previousO
   const guarded = required(R?.spSkillLib?.computeSpStarGuarded, 'spSkillLib.computeSpStarGuarded');
   const spResult = guarded(spCharts, required(R.cpiData, 'cpiData'), { normFn: required(R.norm, 'norm') });
   assertNumericResult(spResult?.cpiInt, 'computeSpStarGuarded.cpiInt');
-  assertNumericResult(spResult?.starRounded, 'computeSpStarGuarded.starRounded');
+  assertNumericResult(spResult?.star, 'computeSpStarGuarded.star');
   if (finite(spResult?.cpiInt)) userFields.sp_cpi = spResult.cpiInt;
-  if (finite(spResult?.starRounded)) userFields.sp_star = spResult.starRounded;
+  if (finite(spResult?.star)) userFields.sp_star = round(spResult.star, 2);
 
   if (Array.isArray(inputs.spRateRows) && inputs.spRateRows.length > 0) {
     const inferSp = required(R?.spUserRateStarLib?.inferSpUserRStar, 'spUserRateStarLib.inferSpUserRStar');
