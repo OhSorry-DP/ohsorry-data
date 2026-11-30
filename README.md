@@ -16,6 +16,9 @@
   - DBR 행도 담지만 웹 `fetchDbrScores`는 공개 CDN의 `dbr/{ID}.json`에 있는 scores를 읽는다. DBR 저장 요청은 Supabase 저장 후 같은 요청에서 R2 사본을 갱신한다. DBR 쓰기가 `users` 웹훅을 안 깨워 다음 업로드 전까지 hist에 안 들어오기 때문에 hist 대신 별도 dbr 사본을 사용한다.
   - **`.gitignore` 대상** — 전 유저 44.5MB 라 커밋하면 이미 219MB 인 `.git` 을 다시 부풀린다. 롤백은 git 이 아니라 R2 스냅샷([snapshot-r2.mjs](.github/scripts/snapshot-r2.mjs))이 맡는다.
   - 갱신은 **변경분만** — 덤프 때 (행수, 최신 `date`) 프로브로 R2 현재본과 대조해 같으면 `scores` 전체 재조회를 건너뛴다. 매번 전체를 읽으면 덤프 1회 supabase 읽기가 +94% 늘어난다(실측 2026-08-09).
+  - `user.sp_star`는 소수 둘째 자리까지 저장한다(2026-11-30, `4049c2df3`).
+  - `persona.layoutProfile`은 배치 16축의 `{key,label,mean,n}`을 담는다. 표본 미달 축은 null이며 CN 6축은 제외한다.
+- `best/{ID}.json` — hist에서 생성하는 채보×버전 최고값. `dp`·`sp`에 slimRow 8필드와 희소 flags를 담고 `histRevision`은 진단용이다.
 - `snapshot/daily/YYYY-MM-DD.tar.gz` · `snapshot/monthly/YYYY-MM.tar.gz` — **백업**(git 에 없음 · R2 전용). `user/` + `hist/` + 루트 JSON 을 한 덩어리로 압축. 보존 **일별 30 + 월별 12**.
   - **R2 는 객체 버저닝이 없다** → git 데이터 커밋은 2026-08-09 에 중단했으며, 현재 유저·이력 데이터의 롤백은 R2 스냅샷으로 한다. 월별만으로는 최대 한 달치를 잃으므로 일별이 필수.
   - ⚠️ **sanity check 후에만 생성** — 유실은 스냅샷으로 복구되지만 오염은 오염을 굳힌다. 직전 스냅샷 대비 유저 수·이력 행수·persona 보유 인원이 5% 넘게 줄면 만들지 않고 실패로 알린다(persona 37명 유실 전례).
@@ -82,7 +85,7 @@ cron은 UTC 표현이며 실행 시각·성공·운영 배포 여부는 별도 �
 | dump-user | repository_dispatch(dump-user) | dump-user.mjs · refresh-missing-songs.mjs · merge-user-into-list.mjs · user-slice.mjs | user/{ID}.json · hist/{ID}.json · users-list.json · users-list-slim.json · uslice/{ID}.json · uslice/{ID}-{r,h}-{dp,sp}-{NN}.json(NN=00～15); 누락 신곡이면 songs.json 갱신 |
 | dump-users-list | */30 * * * * / 5 18 * * * / 수동 | dump-users-list.mjs | 30분: songs.json; 일일(KST 03:05)·수동: users-list.json · users-list-slim.json · songs.json |
 | dump-chart-rankings | */30 * * * * / 수동 | dump-chart-rankings.mjs · dump-first-place.mjs | 매 30분·수동 전체 hist를 읽어 ranking/{song_id}-{diff}.json 및 first-place-winners.json 공동 생산; 출력 해시가 달라진 파일만 PUT |
-| dump-chart-dist | 35 18 * * * / 수동 | dump-chart-dist.mjs | dist/{dp,sp}/{song_id}-{diff}.json; KST 03:35, 수동 dry_run 기본 false |
+| dump-chart-dist | 35 18 * * * / 수동 | dump-chart-dist.mjs · dump-sp-clear-map.mjs | dist/{dp,sp}/{song_id}-{diff}.json · data/sp-clear-map.json; KST 03:35, 수동 dry_run 기본 false; 예약 실행 후 check_user_recovery로 user.json 결손 점검·복구 |
 | dump-dbr-history | 수동만 | dump-dbr-history.mjs | dbr/{ID}.json에 날짜 이력 병합; dry_run 기본 true |
 | dump-song-meta | */30 * * * * / 수동 | dump-song-meta.mjs | data/song-meta-{songId}.json; cron apply, 수동 apply 기본 false, --max-writes=500 |
 | dump-song-patterns | 10,40 * * * * / 수동 | dump-song-patterns.mjs | data/song-patterns-dp-{textage ID의 UTF-8 hex}.json; cron apply, 수동 dry-run, --max-writes=500 |
@@ -90,6 +93,8 @@ cron은 UTC 표현이며 실행 시각·성공·운영 배포 여부는 별도 �
 | mirror-gist-r2 | */30 * * * * / 수동 | mirror-gist-r2.mjs | gist의 lib/ · data/ 미러; 수동 dry·force 기본 false |
 | repersona-r2 | 수동만 | r2-repersona.mjs | R2 user/{ID}.json의 persona·spPersona·reachNps 재생성; dry 기본 false |
 | snapshot-r2 | 0 19 * * * / 수동 | snapshot-r2.mjs | snapshot/daily/YYYY-MM-DD.tar.gz · snapshot/monthly/YYYY-MM.tar.gz · snapshot/index.json; KST 04:00, auto는 매일 + KST 1일 월별 |
+| refresh-coach-user | repository_dispatch(refresh-coach-user) / 수동 | refresh-coach-user.mjs · coach-precompute.mjs | 지정 유저의 코치 자산 갱신; 수동 입력 iidx_id 필수, expected_v 선택 |
+| backfill-phys | 수동 | backfill-phys-run.mjs | 물리 자산 백필; dry_run 기본 true, shard 분할 지원 |
 
 워크플로는 `.github/workflows/<워크플로>.yml`, 스크립트는 `.github/scripts/`에 있다. `dump-song-meta`는 R2의 songs.json · data/textage-meta.json · data/ohSorryRating-slim.json · data/series-name.json · data/zasa-data.json과 lib/normTitle.js를 읽고, `dump-song-patterns`는 data/patterns-dp-{1112,0810,rest}.json을 읽는다. `dump-uvec`는 iidx.in의 웹 모듈을 실행하되 user/ · arrange/ 및 계산 중 data.iidx.in URL로 요청되는 공통 자산은 같은 키의 R2 REST로 읽는다(d8bc6ffad; Actions의 공개 CDN GET 403 회피). persona-lib의 gist 입력 경로는 별도다.
 
@@ -111,6 +116,7 @@ https://data.iidx.in/users-list.json
 https://data.iidx.in/songs.json
 https://data.iidx.in/version.json
 ```
+위는 예시다. 전체 허용 경로와 형식은 [데이터 서빙](../docs/data-serving.md)을 참고한다. Worker의 허용 규칙 정본은 `cf/src/index.js`다.
 - Worker 소스: [cf/](cf/) (`wrangler deploy`). R2 버킷 `ohsorry-data` 를 그대로 흘려보낸다.
   허용 키만 통과(임의 객체 열람·path traversal 차단), ETag 키로 엣지는 무기한 캐싱하고 업로드 후 30초가 지난 뒤 다음 요청부터 반영하며 브라우저는 60초 캐시한다.
 - **현재 유저·이력 데이터 정본은 R2이며 복구용 백업은 R2 스냅샷이다.** git 데이터 커밋은 중단했고 과거 git 이력만 보존한다. R2 는 객체 버저닝이 없어 현재 데이터의 롤백은 스냅샷을 사용한다.
@@ -154,7 +160,7 @@ https://data.iidx.in/version.json
 
 - `personaFor` 반환에 `layoutProfile` 배치 16축을 `{key,label,mean,n}` 으로 저장한다. 표본 미달 축은 null 이며 CN 6축은 제외한다.
 - 코치 `getSkillProfile` 의 배치 프로파일은 persona job 저장값을 사용하고, 아직 생성되지 않은 경우 `missing/not_generated` 로 표시한다.
-- 검증: `persona-arrange` 16/16 통과, 조각별 변이 검출 확인. 커밋 `1ed7f5973` 은 로컬 미push 상태다.
+- 검증: `persona-arrange` 16/16 통과, 조각별 변이 검출 확인. 커밋 `1ed7f5973` 은 push 완료다.
 - 남은 것: 배치 16축을 자연 갱신으로 채울지 `repersona-r2` 전체 실행(약 512명)으로 채울지 결정. 상세는 [페이즈 문서](../docs/phases/phase-coach-skill-profile-20261121/README.md) 참고.
 
 ### 2026-11-16 — user.json 결손 매일 점검·순차 자동 복구
@@ -187,7 +193,7 @@ https://data.iidx.in/version.json
 - `gridFromHistory` 경로를 재사용해 readback된 hist에서 채보×버전 최고값 `best/{id}.json`을 생성한다. slimRow 8필드의 `dp`·`sp`와 희소 flags를 담으며 histRevision은 진단용이다.
 - Actions GUARD·누적/PREPARE·비누적 hist 무변경 실행과 Edge hist 게시 모드에서 CAS 및 readback으로 게시한다. 412면 현재 hist로 재계산하며 실패는 경고만 남긴다. Edge 경량 미게시 REST 합성과 repersona는 생성하지 않고 전용 백필은 없다.
 - CF Worker에 best 경로와 user·hist와 같은 열거 감속, `fresh=1` 우회, 캐시 헤더·CORS를 적용했다. 비교 입력 검증을 선형 Set 검사로 바꿔 5,385행 실측을 6.5초에서 32ms로 줄였다.
-- 테스트와 변이 확인을 완료했다. 로컬 커밋이며 push·배포 전이다.
+- 테스트와 변이 확인을 완료했고 push했다. Worker 배포 여부는 별도 확인 대상이다.
 
 ### 2026-11-07 — SP 클리어 추천 자동 구간표
 
@@ -836,7 +842,7 @@ R2 에는 멀쩡히 있는데(`user/C310967548465.json` → HTTP 200, 136KB) 스
 **소비처 전수 확인 후 지웠다** — CF Worker(`cf/src/index.js`)는 github raw 폴백이 없고, 다른 5개 레포에도 이 repo 를 raw 로 참조하는 곳이 0건이다. 주의할 곳 둘은 이렇게 정리했다:
 
 - [r2-repersona.mjs](.github/scripts/r2-repersona.mjs) — 대상 목록은 **R2 `users-list.json` 이 1순위**고 git `user/` 는 폴백이었다. 코드 자신이 *"§4 이후 굳은 목록이라 신규 유저가 빠질 수 있다"* 고 경고한다. 폴백이 사라지면 `::error::` 내고 중단하는데, **굳은 목록으로 조용히 도는 것보다 낫다.**
-- [backfill-personas.mjs](.github/scripts/backfill-personas.mjs) — 헤더에 *"로컬 1회성 · git 작업본 정리용"* 이라 적혀 있다. 지운 파일을 다루는 스크립트라 정의상 같이 은퇴한다.
+- [backfill-personas.mjs](.github/scripts/backfill-personas.mjs) — 로컬 1회성 git 작업본 정리용으로 사용하던 은퇴 스크립트다. 파일과 관련 기록은 보존한다.
 
 **남긴 것** — `persona-pop.json` · `persona-popmean.json` · `persona-popmean-sp.json`(합 16KB, `persona-lib` 가 읽는다) · `cf/` · `README.md`.
 

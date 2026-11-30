@@ -11,7 +11,7 @@
 // 하는 일은 R2 객체를 그대로 흘려보내는 것뿐이다(JSON 파싱 안 함). CPU 를 거의 안 써서
 // Workers 무료 플랜(요청당 CPU 10ms)으로 충분하다.
 //
-// 원본은 이 repo 의 git. Action 이 commit/push 후 같은 파일을 R2 에 올린다.
+// 유저·이력 데이터 정본은 R2. Action 이 덤프를 R2 REST PUT 으로 올린다.
 
 // first-place-winners.json은 페이지 진입마다 받는 공용 단일 자산이므로 열거 감속 대상에 넣지 않는다.
 const ALLOWED_ROOT = new Set(['users-list.json', 'users-list-slim.json', 'songs.json', 'version.json', 'first-place-winners.json']);
