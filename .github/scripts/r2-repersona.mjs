@@ -177,6 +177,17 @@ export function personaFields(data, R, songById, arrange, engine, dpCharts) {
   };
 }
 
+function populationNormMismatch(R) {
+  const status = R?.populationNormStatus;
+  if (status?.present !== true) return [];
+  if (!Array.isArray(status.mismatches)) return ['populationNormStatus'];
+  return status.mismatches;
+}
+
+function populationNormError(mismatches) {
+  return new Error(`population-norm.json input mismatch: ${mismatches.join(', ')}`);
+}
+
 export function historyPersonaFields(id, data, histRows, songs, arrange, R, engine) {
   const { historyInputs, personaFor, spPersonaFor, reachNpsFor, spReachNpsFor } = engine;
   const inputs = historyInputs(id, histRows, songs, arrange, R);
@@ -195,6 +206,8 @@ export function historyPersonaFields(id, data, histRows, songs, arrange, R, engi
 
 export async function runHistoryBatch({ ids, client, R, songs, engine, arrangeFor, dry = false, concurrency = 4, s3 }) {
   if (!Number.isSafeInteger(concurrency) || concurrency < 1) throw new Error('concurrency must be a positive integer');
+  const normMismatches = populationNormMismatch(R);
+  if (normMismatches.length) return ids.map(id => ({ id, error: populationNormError(normMismatches) }));
   const results = new Array(ids.length);
   let next = 0;
   const workers = Array.from({ length: Math.min(concurrency, ids.length) }, async () => {
@@ -225,6 +238,8 @@ async function runSingle(id) {
     token: process.env.CLOUDFLARE_API_TOKEN });
   const official = process.env.SCORE_BUFFER_PREPARE === '1';
   const R = await engine.loadPersonaResources(official ? { official: true } : undefined);
+  const normMismatches = populationNormMismatch(R);
+  if (normMismatches.length) throw populationNormError(normMismatches);
   if (official) {
     const { fetchDpArrange } = await import('./dp-arrange.mjs');
     return updateSinglePersona(id, { client, official,
@@ -270,6 +285,13 @@ export async function main(args = process.argv.slice(2), deps = {}) {
     const ids = selectIds(JSON.parse(listSource.body), options);
     const engine = deps.engine || await import('./persona-lib.mjs');
     const R = deps.R || await engine.loadPersonaResources({ official: true });
+    const normMismatches = populationNormMismatch(R);
+    if (normMismatches.length) {
+      const results = ids.map(id => ({ id, error: populationNormError(normMismatches) }));
+      for (const result of results) console.error(`batch failed ${result.id}: ${result.error.message}`);
+      process.exitCode = 1;
+      return results;
+    }
     const songsSource = await client.read('songs.json');
     if (!songsSource) throw new Error('R2 songs.json missing');
     const songs = JSON.parse(songsSource.body);
@@ -373,6 +395,12 @@ export async function main(args = process.argv.slice(2), deps = {}) {
   }).filter(Boolean);
 
   const R = await loadPersonaResources();
+  const normMismatches = populationNormMismatch(R);
+  if (normMismatches.length) {
+    console.error(`::error::${populationNormError(normMismatches).message}`);
+    fs.rmSync(TMP, { recursive: true, force: true });
+    process.exit(1);
+  }
   if (!R.popmean) console.warn('::warning::persona-popmean.json 미로드 — DP 가 raw 경로로 생성된다');
   if (!R.popmeanSp) console.warn('::warning::persona-popmean-sp.json 미로드 — SP 가 raw 경로로 생성된다');
 
