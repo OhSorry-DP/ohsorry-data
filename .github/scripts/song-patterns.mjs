@@ -25,6 +25,20 @@ export function buildSongPatterns(sources) {
       for (const [chartKey, row] of Object.entries(song.c)) {
         if (Object.hasOwn(charts, chartKey)) throw new Error(`밴드 간 충돌: ${id}/${chartKey} (${SOURCE_KEYS[index]})`);
         if (!chartKey || !object(row)) throw new Error(`패턴 행 스키마 오류: ${id}/${chartKey}`);
+        for (const side of ['m1', 'm2']) {
+          const misfinger = row[side]?.MISFINGER;
+          if (misfinger?.scratchSplit === undefined) continue;
+          const split = misfinger.scratchSplit;
+          for (const bandKey of ['k12', 'k67']) {
+            const values = split?.[bandKey];
+            for (const name of ['alternating', 'simultaneous']) {
+              const value = values?.[name];
+              if (!Number.isFinite(value) || !Number.isInteger(value) || value < 0) {
+                throw new Error(`Invalid scratchSplit: ${id}/${chartKey}/${side}/MISFINGER/${bandKey}/${name} must be a finite non-negative integer`);
+              }
+            }
+          }
+        }
         charts[chartKey] = row;
       }
     }
