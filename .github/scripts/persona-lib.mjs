@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import { gridFromHistory } from './score-history.mjs';
 
@@ -152,26 +153,75 @@ export async function loadPersonaResources(opts = {}) {
   //   없으면 persona 는 종전대로 본인 평균 중심화만 한다(하위호환) — 생성은 ohSorryAdmin/scripts/buildPersonaPop.js.
   //   ⚠️ 실행 위치가 둘이다 — Action 은 repo 루트(cwd), ohSorryAdmin 은 자기 폴더에서 dump-data-repo.js 를
   //      돌린다. cwd 만 보면 후자가 pop 을 못 찾아 조용히 종전 동작으로 떨어진다 → 이 파일 기준 경로도 시도.
+  const localInputPaths = (name) => [...new Set([
+    path.join(process.cwd(), name),
+    path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..', '..', name),
+  ].map((pp) => path.resolve(pp)))];
   const localJson = (name) => {
-    const cands = [
-      path.join(process.cwd(), name),
-      path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..', '..', name),
-    ];
-    for (const pp of cands) { try { return JSON.parse(fs.readFileSync(pp, 'utf8')); } catch { /* 다음 후보 */ } }
+    for (const pp of localInputPaths(name)) { try { return JSON.parse(fs.readFileSync(pp, 'utf8')); } catch { /* 다음 후보 */ } }
     return null;
   };
-  const pop = localJson('persona-pop.json');
+  const populationNormPaths = localInputPaths('population-norm.json');
+  let populationNormBytes = null;
+  let populationNormReadFailure = false;
+  for (const pp of populationNormPaths) {
+    try { populationNormBytes = fs.readFileSync(pp); break; }
+    catch (e) { if (e?.code !== 'ENOENT') populationNormReadFailure = true; }
+  }
+  const populationNormPresent = populationNormBytes !== null || populationNormReadFailure;
+  let populationNorm = null;
+  if (populationNormPresent) {
+    try { populationNorm = JSON.parse(populationNormBytes.toString('utf8')); } catch { /* 모두 불일치 처리 */ }
+  }
+  const localJsonChecked = (name) => {
+    if (!populationNormPresent) return { value: localJson(name), mismatch: false };
+    const cands = localInputPaths(name);
+    const matches = cands.filter((pp) => { try { return fs.statSync(pp).isFile(); } catch { return false; } });
+    if (!matches.length) return { value: null, mismatch: Boolean(populationNorm?.inputs?.[name]) };
+    if (matches.length > 1) return { value: null, mismatch: true };
+    const pp = matches[0];
+    let bytes;
+    try { bytes = fs.readFileSync(pp); } catch { return { value: null, mismatch: true }; }
+    let value;
+    try { value = JSON.parse(bytes.toString('utf8')); } catch { return { value: null, mismatch: true }; }
+    const meta = populationNorm?.inputs?.[name];
+    const sha256 = crypto.createHash('sha256').update(bytes).digest('hex');
+    const validMeta = meta && typeof meta.generation === 'string' && meta.generation.length > 0
+      && typeof meta.sha256 === 'string' && /^[0-9a-f]{64}$/.test(meta.sha256);
+    const validManifest = populationNorm?.schemaVersion === 1 && typeof populationNorm?.generation === 'string'
+      && populationNorm.generation.length > 0;
+    const mismatch = !validManifest || !validMeta || meta.generation !== populationNorm.generation || meta.sha256 !== sha256;
+    return { value: mismatch ? null : value, mismatch };
+  };
+  const popResult = localJsonChecked('persona-pop.json');
   // 배치/무리/지구력 축 usernorm — repo 루트 persona-popmean.json (ohSorryRating gen-persona-popmean.js 산출물).
   //   ⚠️ **DP 전용**. supabase make_grid_data(전 레벨) DP 잔차로 잰 통계라 SP 에 주입하면 스케일이 어긋난다.
   //   없으면 persona 는 종전 raw 경로(자기중심화만) — 하위호환.
-  const popmean = localJson('persona-popmean.json');
-  const popmeanSp = localJson('persona-popmean-sp.json');   // SP 판 — 축·스케일이 달라 파일이 별개다
+  const popmeanResult = localJsonChecked('persona-popmean.json');
+  const popmeanSpResult = localJsonChecked('persona-popmean-sp.json');   // SP 판 — 축·스케일이 달라 파일이 별개다
+  const pop = popResult.value;
+  const popmean = popmeanResult.value;
+  const popmeanSp = popmeanSpResult.value;
+  const localInputNames = ['persona-pop.json', 'persona-popmean.json', 'persona-popmean-sp.json'];
+  const populationNormStatus = populationNormPresent ? {
+    present: true,
+    mismatches: [...new Set([
+      ...(popResult.mismatch ? ['persona-pop.json'] : []),
+      ...(popmeanResult.mismatch ? ['persona-popmean.json'] : []),
+      ...(popmeanSpResult.mismatch ? ['persona-popmean-sp.json'] : []),
+      ...(!populationNorm || !populationNorm.inputs || typeof populationNorm.inputs !== 'object' || Array.isArray(populationNorm.inputs)
+        ? localInputNames
+        : localInputNames.filter((name) => !populationNorm.inputs[name])),
+      ...Object.keys(populationNorm?.inputs || {}).filter((name) => !localInputNames.includes(name)),
+    ])],
+  } : { present: false };
   const result = {
     weaknessLib, personaLib, userRateStarLib, norm, textageMeta,
     ratingData: ratingJson.ratings,
     rateStarScale: ratingJson.rateStar && ratingJson.rateStar.scale,
     zasaData: Array.isArray(zasaRaw.charts) ? zasaRaw.charts : zasaRaw,
     patternsMap, featScores: featScoresJson.scores, rateRef, spKeymaps, spRateRef, pop, popmean, popmeanSp, reachNpsLib,
+    populationNormStatus,
     spNpsScores: spNpsSlimRaw?.scores ?? null, spNpsSchemaVersion: spNpsSlimRaw?._meta?.npsSchemaVersion ?? null,
   };
   if (official) Object.assign(result, {
