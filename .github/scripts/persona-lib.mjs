@@ -556,7 +556,7 @@ function computeSpKensei(rows) {
 const SP_MURI_DEFS = [
   { key: 'denim', label: '데님', gate: 3, scale: 20, of: (o) => o.denim || 0 },
   { key: 'chordT', label: '한손몰림', gate: 2, scale: 10, of: (o) => o.chordT || 0 },
-  { key: 'hardTrill', label: '무리트릴', gate: 2, scale: 10, of: (o) => (o.hardL || 0) + (o.hardR || 0) },
+  { key: 'hardTrill', label: '약지트릴', gate: 2, scale: 10, of: (o) => (o.hardL || 0) + (o.hardR || 0) },
   { key: 'stair', label: '겹계단', gate: 2, scale: 10, of: (o) => o.stair || 0 },
 ];
 // 배치 적성 축 (2026-08-08) — sp-feature-scores 의 SP 배치축 가중 잔차 + 본인 평균 중심화.
