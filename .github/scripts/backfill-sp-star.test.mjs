@@ -165,3 +165,128 @@ test('a change to sp_cpi alone is classified as changed and included in SQL', as
   const sql = await fs.readFile(path.join(dir, 'backfill-sp-star.sql'), 'utf8');
   assert.match(sql, /1001::integer/);
 });
+
+function dpFixture(config = {}) {
+  const ids = ['A1', 'B2', 'C3', 'D4', 'E5', ...(config.extraIds || [])];
+  const objects = new Map(), calls = [], conflicts = new Set(config.conflicts || []);
+  const stars = { A1: 9.31, B2: 8.53, C3: 4.2, D4: null, E5: null };
+  for (const id of ids) {
+    const star = stars[id] ?? null;
+    objects.set(`user/${id}.json`, { body: JSON.stringify({ user: { iidx_id: id, dj_name: `DJ ${id}`, star, native_star: 7.7, r_star: 6.6, sp_star: 5.5, sp_cpi: 501, extra: true }, osPattern: ['keep'], persona: { keep: true }, keep: 1 }), etag: `"u-${id}-0"` });
+    objects.set(`hist/${id}.json`, { body: '[]', etag: `"h-${id}"` });
+    objects.set(`uslice/${id}.json`, { body: JSON.stringify({ id, u: { star, sp_star: 5.5, extra: 3 }, keep: true }), etag: `"s-${id}-0"` });
+  }
+  objects.set('users-list.json', { body: JSON.stringify(ids.map(iidx_id => ({ iidx_id }))), etag: '"list"' });
+  objects.set('songs.json', { body: '[]', etag: '"songs"' });
+  const client = {
+    async read(key) { const value = objects.get(key); return value ? { ...value } : null; },
+    async put(key, body, etag) {
+      calls.push({ key, body, etag });
+      if (conflicts.has(key)) throw new Error(`R2 PUT ${key} HTTP 412`);
+      const current = objects.get(key);
+      if (!current || current.etag !== etag) throw new Error(`R2 PUT ${key} HTTP 412`);
+      objects.set(key, { body, etag: `"updated-${calls.length}"` });
+    },
+  };
+  const calculate = async ({ id }) => {
+    if (id === config.errorId) throw new Error('calculation exploded');
+    if (id === 'A1') return { star: 8.53, native_star: 3, r_star: 4, sp_star: 99, sp_cpi: 1, osPattern: ['change'], persona: { changed: true } };
+    if (id === 'B2') return { star: 8.53 };
+    if (id === 'C3') return { star: null };
+    if (id === 'D4') return { star: null };
+    return { star: null };
+  };
+  return { objects, calls, client, calculate, arrangeFor: async () => [], mergeScoreHistory: () => {} };
+}
+
+async function runDp(config = {}, extra = []) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'backfill-dp-star-'));
+  const data = dpFixture(config);
+  const report = await main(['--out=' + dir, '--field=dp', '--concurrency=2', ...extra], data);
+  return { ...data, report, dir, sql: await fs.readFile(path.join(dir, 'backfill-dp-star.sql'), 'utf8'), json: await fs.readFile(path.join(dir, 'backfill-dp-star-report.json'), 'utf8') };
+}
+
+test('DP dry classifies statuses, writes DP files and includes only eligible rows in numeric SQL', async () => {
+  process.exitCode = 0;
+  const result = await runDp({ errorId: 'E5' });
+  assert.equal(result.calls.length, 0);
+  assert.deepEqual(result.report.users.map(row => row.status), ['changed', 'unchanged', 'new_null', 'no_dp', 'error']);
+  assert.equal(result.report.field, 'dp');
+  assert.equal(result.report.summary.no_dp, 1);
+  assert.deepEqual(result.report.users[0].old, { star: 9.31 });
+  assert.deepEqual(result.report.users[0].new, { star: 8.53 });
+  assert.equal(result.report.users[1].status, 'unchanged');
+  assert.match(result.sql, /^BEGIN;\nSET LOCAL ohsorry_internal\.official_user_write = '1';/);
+  assert.match(result.sql, /\('A1', 8\.53::numeric\),\n  \('B2', 8\.53::numeric\)/);
+  assert.match(result.sql, /IS DISTINCT FROM/);
+  assert.match(result.sql, /COMMIT;\n$/);
+  for (const id of ['C3', 'D4', 'E5']) assert.equal(result.sql.includes(`'${id}'`), false);
+  assert.equal(process.exitCode, 1);
+  process.exitCode = 0;
+});
+
+test('DP write changes only star fields, preserves keys and passes both read ETags', async () => {
+  const data = dpFixture();
+  const originalUser = JSON.parse(data.objects.get('user/A1.json').body);
+  const originalSlice = JSON.parse(data.objects.get('uslice/A1.json').body);
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'backfill-dp-write-'));
+  const report = await main(['--out=' + dir, '--field=dp', '--write'], data);
+  const row = report.users.find(item => item.id === 'A1');
+  assert.equal(row.status, 'changed');
+  assert.equal(row.write, 'updated');
+  assert.equal(row.usliceWrite, 'updated');
+  const calls = data.calls.filter(call => call.key === 'user/A1.json' || call.key === 'uslice/A1.json');
+  assert.deepEqual(calls.map(call => [call.key, call.etag]), [['user/A1.json', '"u-A1-0"'], ['uslice/A1.json', '"s-A1-0"']]);
+  const afterUser = JSON.parse(data.objects.get('user/A1.json').body);
+  const afterSlice = JSON.parse(data.objects.get('uslice/A1.json').body);
+  assert.deepEqual(Object.keys(afterUser), Object.keys(originalUser));
+  assert.deepEqual(Object.keys(afterUser.user), Object.keys(originalUser.user));
+  assert.deepEqual(afterUser, { ...originalUser, user: { ...originalUser.user, star: 8.53 } });
+  assert.deepEqual(Object.keys(afterSlice), Object.keys(originalSlice));
+  assert.deepEqual(Object.keys(afterSlice.u), Object.keys(originalSlice.u));
+  assert.deepEqual(afterSlice, { ...originalSlice, u: { ...originalSlice.u, star: 8.53 } });
+});
+
+test('DP default calculation clears only previousUser.star and preserves other prior values', async () => {
+  const data = dpFixture();
+  const seen = [];
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'backfill-dp-previous-'));
+  await main(['--out=' + dir, '--field=dp', '--only=A1'], {
+    client: data.client,
+    arrangeFor: data.arrangeFor,
+    mergeScoreHistory: data.mergeScoreHistory,
+    engine: { historyInputs: () => ({}) },
+    R: {},
+    calculateOfficialScores: args => { seen.push(args); return { userFields: { star: 8.53 } }; },
+  });
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].previousUser.star, null);
+  assert.equal(seen[0].previousUser.sp_star, 5.5);
+  assert.equal(seen[0].previousUser.sp_cpi, 501);
+  assert.equal(seen[0].previousUser.native_star, 7.7);
+});
+
+test('DP user 412 is conflicted, excluded from SQL and prevents uslice PUT', async () => {
+  const result = await runDp({ conflicts: ['user/A1.json'] }, ['--write']);
+  assert.equal(result.report.users[0].write, 'conflicted');
+  assert.equal(result.calls.some(call => call.key === 'uslice/A1.json'), false);
+  assert.equal(result.sql.includes("'A1'"), false);
+});
+
+test('DP clear writes null and emits NULL numeric SQL in write and dry modes', async () => {
+  const clear = await runDp({}, ['--write', '--null-policy=clear']);
+  assert.equal(JSON.parse(clear.objects.get('user/C3.json').body).user.star, null);
+  assert.equal(JSON.parse(clear.objects.get('uslice/C3.json').body).u.star, null);
+  assert.match(clear.sql, /\('C3', NULL::numeric\)/);
+  const dry = await runDp({}, ['--null-policy=clear']);
+  assert.equal(dry.calls.length, 0);
+  assert.match(dry.sql, /\('C3', NULL::numeric\)/);
+});
+
+test('field validation rejects invalid values and default makeSql retains SP SQL format', async () => {
+  const { parseArgs } = await import('./backfill-sp-star.mjs');
+  assert.throws(() => parseArgs(['--out=unused', '--field=other']), /--field must be sp or dp/);
+  assert.equal(makeSql([{ id: 'A1', new: { sp_cpi: 10, sp_star: 1.25 } }]), [
+    'BEGIN;', "SET LOCAL ohsorry_internal.official_user_write = '1';", 'UPDATE public.users AS u SET sp_cpi = v.sp_cpi, sp_star = v.sp_star', 'FROM (VALUES', "  ('A1', 10::integer, 1.25::numeric)", ') AS v(iidx_id, sp_cpi, sp_star)', 'WHERE u.iidx_id = v.iidx_id;', 'COMMIT;', '',
+  ].join('\n'));
+});
