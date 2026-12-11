@@ -131,6 +131,15 @@ https://data.iidx.in/version.json
 
 ## 변경 이력
 
+### 2026-12-11 — 유저★ 백필 스크립트 DP 모드와 전 유저 DP 표시 ★ 1회 백필
+
+- [backfill-sp-star.mjs](.github/scripts/backfill-sp-star.mjs)에 `--field=sp|dp`를 더했다. 기본 `sp`는 종전과 같고, `dp`는 `user.star`와 `uslice`의 `u.star`만 고치며 이전 `star`를 null로 넘겨 래칫을 푼다. 커밋 `e2bf482e4`. 테스트 14개가 통과했고 변이(래칫 해제 제거·uslice 키 바꿈)를 검출했다.
+- DP SQL은 `IS DISTINCT FROM`으로 값이 다른 행만 바꾼다. `unchanged` 유저도 SQL에 들어간다.
+- ohSorryRating `85d4cfe`로 DP 표시 ★ 산식이 바뀌었지만 래칫 때문에 저장값이 자동으로 내려가지 않아 백필했다. dry는 548명 중 변경 210(하락 147, 상승 63), 같음 114, DP ★ 없음 223, 오류 1(user 파일 없음)이다. 변화 중앙은 −0.03, p10은 −0.35, p90은 +0.19이며 약 13분이 걸렸다.
+- 예외 3명은 예전 값을 유지했다: `01569673` 9.35, `10761729` 4.03, `29454255` 0.96. 어시스트 클리어가 일반 클리어보다 많고 새 값이 내려가는 유저로, 산식이 어시스트 클리어를 세지 않아 실력보다 낮게 나온다. 🔴 DP 백필을 다시 돌리면 이 3명이 다시 내려가므로 제외해야 한다. 평소 덤프는 래칫이 있어 내려가지 않는다.
+- write 중 Cloudflare API 429로 user 1건, uslice 2건이 빠져 따로 채웠다. 🔴 PUT이 429로 실패한 유저는 status가 `changed`로 남아 요약의 `error`에 잡히지 않으므로 유저별 `error` 필드를 확인해야 한다. 원래 uslice만 옛 값이던 `57055672`도 맞췄다.
+- 최종 대조에서 R2 user·uslice 324명이 일치했다. Supabase는 관리 API로 207행을 갱신해 불일치 0, `native_star`·`r_star`·`sp_star`·`date` 변화 0이었다. `dump-users-list` 수동 실행 뒤 users-list·slim 불일치도 0이었다.
+
 ### 2026-11-30 — SP★(sp_star) 를 소수 둘째 자리까지 저장
 
 - 증상: user.json 의 `sp_star` 가 소수 첫째 자리까지만 올라갔다.
