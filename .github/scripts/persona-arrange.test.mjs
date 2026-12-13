@@ -288,3 +288,132 @@ test('persona existing fields unchanged', () => {
     i18n: { ja: { head: 'ja', report: JSON.stringify(calls.profiles[1]) }, en: { head: 'en', report: JSON.stringify(calls.profiles[2]) } },
   });
 });
+
+test('DP 신규 persona 축의 관측 경계', () => {
+  const { rows, meta } = fixture();
+  const entries = rows.map((r, i) => ({ chartId: `${r.textage_song_id}|DP_ANO`, residual: i / 10 }));
+  const makeProfile = (scores) => {
+    const { R, calls } = resources({ NOTES: 0.25, __entries: entries });
+    for (const [i, r] of rows.entries()) R.featScores[r.textage_song_id] = { DP_ANO: scores(r, i) };
+    personaFor(chartsFromGridRows(rows, meta), R);
+    return calls.profiles[0].layoutProfile;
+  };
+  const belowScore = makeProfile((_r) => ({ DELAY_L: 39 }));
+  assert.equal(belowScore?.some((axis) => axis.key === 'DELAY') ?? false, false);
+
+  const belowCount = makeProfile((_r, i) => ({ DELAY_L: i < 9 ? 40 : 0 }));
+  assert.equal(belowCount?.some((axis) => axis.key === 'DELAY') ?? false, false);
+
+  const ready = makeProfile((_r, i) => ({ DELAY_L: i < 10 ? 40 + i * 4 : 0 }))
+    .find((axis) => axis.key === 'DELAY');
+  assert.deepEqual([ready.label, ready.n], ['딜레이', 10]);
+  const selected = Array.from({ length: 10 }, (_, i) => ({ residual: i / 10, weight: (40 + i * 4) / 100 }));
+  const weightedMean = selected.reduce((sum, row) => sum + row.residual * row.weight, 0)
+    / selected.reduce((sum, row) => sum + row.weight, 0);
+  const overallResid = rows.reduce((sum, _row, i) => sum + i / 10, 0) / rows.length;
+  assert.ok(Math.abs(ready.mean - (weightedMean - overallResid)) < 1e-12);
+});
+
+test('DP 신규 persona 축의 배치와 16칸', () => {
+  const { rows, meta } = fixture();
+  const run = (arrange, rightHandScore = 30) => {
+    const arrangedRows = attachArrange(rows, rows.map((r) => ({
+      song_id: r.song_id, diff: r.diff, play_style: 1, arrange,
+    })));
+    const entries = rows.map((r, i) => ({ chartId: `${r.textage_song_id}|DP_ANO`, residual: i / 10, arrange }));
+    const { R, calls } = resources({ NOTES: 0.25, __entries: entries });
+    R.weaknessLib.arrangeFeatureScores = (source, mode) => {
+      const result = { ...source };
+      const pairs = [
+        'HSTAIR_ONEHAND', 'DELAY', 'ZURE', 'GACHI', 'DOUBLE_TRILL', 'DENIM', 'CN_MULTI', 'CN_OFFSET',
+      ];
+      if (mode === 'FLIP') {
+        for (const key of pairs) [result[`${key}_L`], result[`${key}_R`]] = [source[`${key}_R`], source[`${key}_L`]];
+      } else if (mode === 'RANDOM_L') {
+        for (const key of pairs) result[`${key}_L`] = null;
+      } else if (mode === 'RANDOM_R') {
+        for (const key of pairs) result[`${key}_R`] = null;
+      }
+      return result;
+    };
+    for (const [i, r] of rows.entries()) R.featScores[r.textage_song_id] = { DP_ANO: {
+      HSTAIR_ONEHAND_L: 80, HSTAIR_ONEHAND_R: rightHandScore,
+      DELAY_L: 50 + i, DELAY_R: 80 - i,
+      ZURE_L: 50 + i, ZURE_R: 80 - i,
+      GACHI_L: 50 + i, GACHI_R: 80 - i,
+      DOUBLE_TRILL_L: 50 + i, DOUBLE_TRILL_R: 80 - i,
+      DENIM_L: 50 + i, DENIM_R: 80 - i,
+      CN_MULTI_L: 50 + i, CN_MULTI_R: 80 - i,
+      CN_OFFSET_L: 50 + i, CN_OFFSET_R: 80 - i,
+      HANDS_LHAND: 80,
+    } };
+    const result = personaFor(chartsFromGridRows(arrangedRows, meta), R);
+    const layout = Object.fromEntries(calls.profiles[0].layoutProfile.map((axis) => [axis.key, axis]));
+    return { result, layout, profileLayout: calls.profiles[0].layoutProfile };
+  };
+
+  const normal = run('NORMAL');
+  const mirror = run('MIRROR');
+  const flip = run('FLIP');
+  const randomL = run('RANDOM_L');
+  const randomR = run('RANDOM_R');
+  const allAxes = run('NORMAL', 60);
+  assert.equal(normal.layout.HSTAIR_ONEHAND_L.n, 30);
+  assert.equal(normal.layout.HSTAIR_ONEHAND_R, undefined);
+  assert.equal(mirror.layout.HSTAIR_ONEHAND_L.n, 30);
+  assert.equal(flip.layout.HSTAIR_ONEHAND_L, undefined);
+  assert.equal(flip.layout.HSTAIR_ONEHAND_R.n, 30);
+  assert.equal(randomL.layout.HSTAIR_ONEHAND_L, undefined);
+  assert.equal(randomL.layout.HSTAIR_ONEHAND_R, undefined);
+  assert.equal(randomR.layout.HSTAIR_ONEHAND_L.n, 30);
+  assert.equal(randomR.layout.HSTAIR_ONEHAND_R, undefined);
+  assert.equal(normal.layout.DELAY.n, 30);
+  assert.equal(flip.layout.DELAY.n, 30);
+  assert.equal(randomL.layout.DELAY.n, 30);
+  assert.equal(randomR.layout.DELAY.n, 30);
+  const selected = rows.map((_r, i) => ({ residual: i / 10, weight: Math.max(50 + i, 80 - i) / 100 }));
+  const weightedMean = selected.reduce((sum, row) => sum + row.residual * row.weight, 0)
+    / selected.reduce((sum, row) => sum + row.weight, 0);
+  const overallResid = rows.reduce((sum, _row, i) => sum + i / 10, 0) / rows.length;
+  assert.ok(Math.abs(normal.layout.DELAY.mean - (weightedMean - overallResid)) < 1e-12);
+  assert.equal(flip.layout.DELAY.mean, normal.layout.DELAY.mean);
+  const newAxes = new Set([
+    'HSTAIR_ONEHAND_L', 'HSTAIR_ONEHAND_R', 'DELAY', 'ZURE', 'GACHI', 'DOUBLE_TRILL', 'DENIM', 'CN_MULTI', 'CN_OFFSET',
+  ]);
+  assert.deepEqual(allAxes.profileLayout.filter(({ key }) => newAxes.has(key)).map(({ key, label }) => [key, label]), [
+    ['HSTAIR_ONEHAND_L', '왼손 한손계단'], ['HSTAIR_ONEHAND_R', '오른손 한손계단'],
+    ['DELAY', '딜레이'], ['ZURE', '즈레'], ['GACHI', '가치오시'], ['DOUBLE_TRILL', '이중트릴'],
+    ['DENIM', '데님'], ['CN_MULTI', '다중차지'], ['CN_OFFSET', '시간차차지'],
+  ]);
+  assert.equal(normal.result.layoutProfile.length, 16);
+  assert.deepEqual(normal.result.layoutProfile.map(({ key }) => key), [
+    'HSTAIR_ONEHAND', 'HSTAIR_SYNC', 'HSTAIR_SYM', 'HSTAIR_ASYM', 'SPIRAL_UP', 'SPIRAL_DN',
+    'HANDS_LHAND', 'HANDS_RHAND', 'HANDS_SAME', 'HANDS_DIFF', 'HANDS_CROSS', 'HANDS_INDEP',
+    'HANDS_ROLE', 'JUMP_WIDE', 'PHRASE_LOOP_FAST', 'PEAK_CHORD_SIZE',
+  ]);
+});
+
+test('DP patternAxes 전달', () => {
+  const { rows, meta } = fixture();
+  const axes = {
+    DELAY: 0.75, ZURE: null, GACHI: -0.5, DOUBLE_TRILL: null,
+    DENIM: 1.25, CN_MULTI: null, CN_OFFSET: -0.25,
+  };
+  const makeResult = (patternAxes) => {
+    const { R } = resources();
+    const richReportOf = R.personaLib.richReportOf;
+    R.personaLib.richReportOf = (profile, lang = 'ko') => {
+      const rich = richReportOf(profile, lang);
+      if (patternAxes !== undefined) rich.persona.patternAxes = patternAxes;
+      return rich;
+    };
+    return personaFor(chartsFromGridRows(rows, meta), R);
+  };
+  const result = makeResult(axes);
+  const stored = JSON.parse(JSON.stringify(result));
+  assert.deepEqual(Object.keys(stored.patternAxes), [
+    'DELAY', 'ZURE', 'GACHI', 'DOUBLE_TRILL', 'DENIM', 'CN_MULTI', 'CN_OFFSET',
+  ]);
+  assert.deepEqual(stored.patternAxes, axes);
+  assert.equal(Object.hasOwn(makeResult(undefined), 'patternAxes'), false);
+});

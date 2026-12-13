@@ -815,6 +815,15 @@ export function personaFor(allCharts, R, userRow = null) {
     { key: 'CN_REPEAT', label: '차지연타', of: (sc) => Math.max(sc.CN_REPEAT_L || 0, sc.CN_REPEAT_R || 0) },
     { key: 'CN_SHAPE', label: '차지이동', of: (sc) => Math.max(sc.CN_SHAPE_L || 0, sc.CN_SHAPE_R || 0) },
     { key: 'CN_HOLD', label: '누른채처리', of: (sc) => Math.max(sc.CN_HOLD_L || 0, sc.CN_HOLD_R || 0) },
+    { key: 'HSTAIR_ONEHAND_L', label: '왼손 한손계단', of: (sc) => sc.HSTAIR_ONEHAND_L },
+    { key: 'HSTAIR_ONEHAND_R', label: '오른손 한손계단', of: (sc) => sc.HSTAIR_ONEHAND_R },
+    { key: 'DELAY', label: '딜레이', of: (sc) => Math.max(sc.DELAY_L || 0, sc.DELAY_R || 0) },
+    { key: 'ZURE', label: '즈레', of: (sc) => Math.max(sc.ZURE_L || 0, sc.ZURE_R || 0) },
+    { key: 'GACHI', label: '가치오시', of: (sc) => Math.max(sc.GACHI_L || 0, sc.GACHI_R || 0) },
+    { key: 'DOUBLE_TRILL', label: '이중트릴', of: (sc) => Math.max(sc.DOUBLE_TRILL_L || 0, sc.DOUBLE_TRILL_R || 0) },
+    { key: 'DENIM', label: '데님', of: (sc) => Math.max(sc.DENIM_L || 0, sc.DENIM_R || 0) },
+    { key: 'CN_MULTI', label: '다중차지', of: (sc) => Math.max(sc.CN_MULTI_L || 0, sc.CN_MULTI_R || 0) },
+    { key: 'CN_OFFSET', label: '시간차차지', of: (sc) => Math.max(sc.CN_OFFSET_L || 0, sc.CN_OFFSET_R || 0) },
   ];
   let layoutProfile = null;
   if (overallResid != null) {
@@ -859,7 +868,7 @@ export function personaFor(allCharts, R, userRow = null) {
   const P = rich.persona;
   const i18n = {};   // ja/en 본문(head/report) — 웹 언어 버튼용. ko 는 최상위 head/report.
   for (const lang of ['ja', 'en']) { const r = R.personaLib.richReportOf(profile, lang); i18n[lang] = { head: r.head, report: r.report }; }
-  return {
+  const result = {
     head: rich.head, oneLiner: P.oneLiner, prose: P.prose, report: rich.report,
     tags: P.tags, rel: personaRelOf(P), nCharts: allCharts.length, _v: new Date().toISOString(), i18n,
     layoutProfile: LAYOUT_DEFS.slice(0, 16).map((def) => {
@@ -867,4 +876,6 @@ export function personaFor(allCharts, R, userRow = null) {
       return { key: def.key, label: def.label, mean: existing?.mean ?? null, n: existing?.n ?? null };
     }),
   };
+  if (P.patternAxes !== undefined) result.patternAxes = P.patternAxes;
+  return result;
 }
