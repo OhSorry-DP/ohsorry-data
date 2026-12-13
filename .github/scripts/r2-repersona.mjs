@@ -65,10 +65,11 @@ export async function guardedSlowUserPut({ client, key, source, local, s3 }) {
 }
 
 export function parseArgs(args) {
-  const options = { dry: false, coachOnly: false, limit: Infinity, concurrency: 4 };
+  const options = { dry: false, coachOnly: false, spOnly: false, limit: Infinity, concurrency: 4 };
   for (const arg of args) {
     if (arg === '--dry') options.dry = true;
     else if (arg === '--coach-only') options.coachOnly = true;
+    else if (arg === '--sp-only') options.spOnly = true;
     else if (arg.startsWith('--only=')) options.only = new Set(arg.slice(7).split(',').filter(Boolean));
     else if (arg.startsWith('--limit=')) options.limit = Number(arg.slice(8));
     else if (arg.startsWith('--requests-per-second=')) options.requestsPerSecond = Number(arg.slice(22));
@@ -78,6 +79,7 @@ export function parseArgs(args) {
   }
   if ((!Number.isSafeInteger(options.limit) && options.limit !== Infinity) || options.limit < 0) throw new Error('--limit은 0 이상의 정수여야 한다');
   if (!Number.isSafeInteger(options.concurrency) || options.concurrency < 1) throw new Error('--concurrency는 양의 정수여야 한다');
+  if (options.coachOnly && options.spOnly) throw new Error('--sp-only and --coach-only cannot be used together');
   if (options.coachOnly && !args.some(arg => arg.startsWith('--concurrency='))) options.concurrency = 2;
   if (options.requestsPerSecond !== undefined && (!Number.isFinite(options.requestsPerSecond) || options.requestsPerSecond <= 0)) throw new Error('양의 requests-per-second 필요');
   return options;
@@ -115,7 +117,7 @@ const officialSnapshot = (data) => JSON.stringify([
   [Object.hasOwn(data, 'osPattern'), data.osPattern],
 ]);
 
-export async function updateSinglePersona(id, { client, calculate, official = false, dry = false, s3 } = {}) {
+export async function updateSinglePersona(id, { client, calculate, official = false, spOnly = false, dry = false, s3 } = {}) {
   if (!validId(id)) throw new Error('Invalid single-user id');
   const key = `user/${id}.json`;
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -123,27 +125,33 @@ export async function updateSinglePersona(id, { client, calculate, official = fa
     if (!source) throw new Error(`R2 user missing: ${id}`);
     const data = JSON.parse(source.body);
     if (String(data.user?.iidx_id) !== id) throw new Error('R2 user identity mismatch');
-    const histSource = official ? await client.read(`hist/${id}.json`) : null;
-    if (official && !histSource) throw new Error(`R2 hist missing: ${id}`);
+    const histSource = official && !spOnly ? await client.read(`hist/${id}.json`) : null;
+    if (official && !spOnly && !histSource) throw new Error(`R2 hist missing: ${id}`);
     let histRows;
-    if (official) {
+    if (official && !spOnly) {
       try { histRows = JSON.parse(histSource.body); } catch (error) { throw new Error(`R2 hist JSON invalid: ${id}`, { cause: error }); }
       if (!Array.isArray(histRows)) throw new TypeError(`R2 hist must be an array: ${id}`);
       mergeScoreHistory(histRows, []);
     }
-    const before = official ? officialSnapshot(data) : JSON.stringify([data.persona, data.spPersona, [Object.hasOwn(data, 'spReachNps'), data.spReachNps]]);
-    const fields = official ? await calculate(data, { histRows }) : await calculate(data);
+    const before = spOnly ? JSON.stringify([Object.hasOwn(data, 'spPersona'), data.spPersona])
+      : official ? officialSnapshot(data) : JSON.stringify([data.persona, data.spPersona, [Object.hasOwn(data, 'spReachNps'), data.spReachNps]]);
+    const fields = official && !spOnly ? await calculate(data, { histRows }) : await calculate(data);
     // Null/failed calculations preserve the previous persona, as dumpUser does.
-    if (fields.persona != null) data.persona = fields.persona;
-    if (fields.spPersona != null) data.spPersona = fields.spPersona;
-    if (fields.spReachNps !== undefined) data.spReachNps = fields.spReachNps;
-    if (official) {
+    if (spOnly) {
+      if (fields.spPersona != null) data.spPersona = fields.spPersona;
+    } else {
+      if (fields.persona != null) data.persona = fields.persona;
+      if (fields.spPersona != null) data.spPersona = fields.spPersona;
+      if (fields.spReachNps !== undefined) data.spReachNps = fields.spReachNps;
+    }
+    if (official && !spOnly) {
       if (fields.reachNps !== undefined) data.reachNps = fields.reachNps;
       data.user = { ...data.user };
       for (const field of OFFICIAL_USER_FIELDS) if (Object.hasOwn(fields.userFields || {}, field)) data.user[field] = fields.userFields[field];
       if (fields.osPattern !== undefined) data.osPattern = fields.osPattern;
     }
-    const after = official ? officialSnapshot(data) : JSON.stringify([data.persona, data.spPersona, [Object.hasOwn(data, 'spReachNps'), data.spReachNps]]);
+    const after = spOnly ? JSON.stringify([Object.hasOwn(data, 'spPersona'), data.spPersona])
+      : official ? officialSnapshot(data) : JSON.stringify([data.persona, data.spPersona, [Object.hasOwn(data, 'spReachNps'), data.spReachNps]]);
     if (after === before) return dry ? { dry: true, changed: false } : { unchanged: true };
     if (dry) return { dry: true, changed: true };
     try {
@@ -160,6 +168,54 @@ export async function updateSinglePersona(id, { client, calculate, official = fa
       }
     }
   }
+}
+
+export function validSpPersonaResources(R, engine) {
+  const maps = R?.spKeymaps;
+  const popmeanSp = R?.popmeanSp;
+  return Boolean(R?.textageMeta?.songs && typeof R.textageMeta.songs === 'object' && !Array.isArray(R.textageMeta.songs)
+    && Object.keys(R.textageMeta.songs).length
+    && typeof R?.norm === 'function'
+    && maps?.scoresByKey instanceof Map && maps.scoresByKey.size
+    && maps.noteByKey instanceof Map && maps.noteByKey.size
+    && maps.bpmByNorm instanceof Map && maps.bpmByNorm.size
+    && maps.offByKey instanceof Map
+    && typeof engine?.spChartsFromGridRows === 'function'
+    && typeof engine?.spPersonaFor === 'function'
+    && typeof R?.personaLib?.richReportOf === 'function'
+    && R?.pop?.sp && typeof R.pop.sp === 'object' && Object.keys(R.pop.sp).length
+    && popmeanSp?.axes && typeof popmeanSp.axes === 'object' && Object.keys(popmeanSp.axes).length
+    && popmeanSp?.derived && typeof popmeanSp.derived === 'object');
+}
+
+export async function runSpOnlyBatch({ ids, client, R, engine, songs, dry = false, concurrency = 4, s3 }) {
+  if (!Number.isSafeInteger(concurrency) || concurrency < 1) throw new Error('concurrency must be a positive integer');
+  if (!validSpPersonaResources(R, engine) || populationNormMismatch(R).length || !Array.isArray(songs) || !songs.length) {
+    return ids.map(id => ({ id, skipped: true, reason: 'SP persona resources missing or invalid' }));
+  }
+  const songById = new Map(songs.map(song => [song.song_id, song]));
+  const results = new Array(ids.length);
+  let next = 0;
+  const workers = Array.from({ length: Math.min(concurrency, ids.length) }, async () => {
+    while (next < ids.length) {
+      const index = next++;
+      const id = ids[index];
+      try {
+        const result = await updateSinglePersona(id, { client, spOnly: true, dry, s3,
+          calculate: async data => {
+            const rows = (data.sp || []).map(row => {
+              const song = songById.get(row.song_id);
+              return song ? { ...row, title: song.title, textage_song_id: song.textage_song_id } : null;
+            }).filter(Boolean);
+            const charts = engine.spChartsFromGridRows(rows, R.textageMeta);
+            return { spPersona: engine.spPersonaFor(charts, R) };
+          } });
+        results[index] = { id, ...result };
+      } catch (error) { results[index] = { id, error }; }
+    }
+  });
+  await Promise.all(workers);
+  return results;
 }
 
 export function personaFields(data, R, songById, arrange, engine, dpCharts) {
@@ -274,6 +330,29 @@ export async function main(args = process.argv.slice(2), deps = {}) {
     const source = await client.read('users-list.json');
     const ids = selectIds(source ? JSON.parse(source.bytes.toString('utf8')) : null, options);
     return runCoachOnly({ ids, options, producer: deps.producer, producerMain: deps.producerMain, client });
+  }
+  if (args.includes('--sp-only')) {
+    const options = parseArgs(args);
+    const engine = deps.engine || await import('./persona-lib.mjs');
+    const R = deps.R || await engine.loadPersonaResources();
+    const { conditionalR2Client } = await import('./r2-client.mjs');
+    const client = deps.client || conditionalR2Client({ account: process.env.CLOUDFLARE_ACCOUNT_ID,
+      token: process.env.CLOUDFLARE_R2_TOKEN || process.env.CLOUDFLARE_API_TOKEN });
+    const listSource = await client.read('users-list.json');
+    if (!listSource) throw new Error('R2 users-list.json missing');
+    const ids = selectIds(JSON.parse(listSource.body), options);
+    const songsSource = await client.read('songs.json');
+    const songs = songsSource ? JSON.parse(songsSource.body) : null;
+    const results = await runSpOnlyBatch({ ids, client, R, engine, songs, dry: options.dry,
+      concurrency: options.concurrency, s3: deps.s3 });
+    const failed = results.filter(result => result.error || result.conflicted);
+    const skipped = results.filter(result => result.skipped).length;
+    const unchanged = results.filter(result => result.unchanged || (result.dry && !result.changed)).length;
+    const changed = results.filter(result => result.updated || (result.dry && result.changed)).length;
+    console.log(`SP-only complete: changed ${changed} / unchanged ${unchanged} / skipped ${skipped} / conflicts ${results.filter(result => result.conflicted).length} / failed ${results.filter(result => result.error).length}${options.dry ? ' / DRY RUN' : ''}`);
+    for (const result of failed) console.error(`SP-only failed ${result.id}: ${result.conflicted ? 'conflicted' : result.error.message}`);
+    if (failed.length) process.exitCode = 1;
+    return results;
   }
   if (process.env.SCORE_BUFFER_PREPARE === '1') {
     const options = parseArgs(args);

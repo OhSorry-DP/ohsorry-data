@@ -26,6 +26,10 @@ on:
         description: 'true 면 persona 대신 coach recommendation 만 생성'
         required: false
         default: 'false'
+      sp_only:
+        description: 'true 면 SP persona 만 갱신'
+        required: false
+        default: 'false'
       concurrency:
         description: '동시 처리 수 (비우면 coach 2 / REST 4 / wrangler 폴백 1). Cloudflare API rate limit 조심'
         required: false
@@ -51,6 +55,12 @@ jobs:
         with:
           node-version: 20
 
+      - name: Validate mode inputs
+        run: |
+          if [ "${{ inputs.sp_only }}" = "true" ] && [ "${{ inputs.coach_only }}" = "true" ]; then
+            echo "::error::sp_only and coach_only cannot both be true"; exit 1
+          fi
+
       - name: Repersona on R2
         if: ${{ inputs.coach_only != 'true' }}
         env:
@@ -70,6 +80,7 @@ jobs:
           [ -n "${{ inputs.limit }}" ] && ARGS="$ARGS --limit=${{ inputs.limit }}"
           [ -n "${{ inputs.only }}" ] && ARGS="$ARGS --only=${{ inputs.only }}"
           [ "${{ inputs.dry }}" = "true" ] && ARGS="$ARGS --dry"
+          [ "${{ inputs.sp_only }}" = "true" ] && ARGS="$ARGS --sp-only"
           [ -n "${{ inputs.concurrency }}" ] && ARGS="$ARGS --concurrency=${{ inputs.concurrency }}"
           node .github/scripts/r2-repersona.mjs $ARGS
 
