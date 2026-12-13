@@ -83,6 +83,15 @@ test('SP only skips writes when resources are missing', async () => {
   }
 });
 
+test('SP only skips writes when population statistics mismatch', async () => {
+  const R = resources();
+  R.populationNormStatus = { present: true, mismatches: ['persona-popmean-sp.json'] };
+  const client = clientFor();
+  const result = await runSpOnlyBatch({ ids: [id], client, R, engine: engineFor(), songs });
+  assert.equal(result[0].skipped, true);
+  assert.equal(client.puts.length, 0);
+});
+
 test('SP only dry run never writes', async () => {
   const client = clientFor();
   const result = await runSpOnlyBatch({ ids: [id], client, R: resources(), engine: engineFor(), songs, dry: true });
