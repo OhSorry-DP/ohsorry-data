@@ -143,7 +143,7 @@ https://data.iidx.in/version.json
 
 - [persona-popmean-sp.json](persona-popmean-sp.json)에 배치 전반 대비 패턴 편차 정규화 통계 `lay.patternDev`를 추가했다(`d6e31bf8e`).
 - `spPersonaFor`가 `patternAxes`를 저장하도록 했다(`c11de2b8c`).
-- 배포 상태: 로컬 커밋 완료, push·배포 전.
+- 배포 상태: 2026-12-13 push(`7fab63827`)·repersona `sp_only` 변경 451(ETag 불일치 1명 단건 재실행 포함)·그대로 98·실패 1(R2 user 문서 없는 `C394089343156`).
 
 ### 2026-12-11 — 유저★ 백필 스크립트 DP 모드와 전 유저 DP 표시 ★ 1회 백필
 
