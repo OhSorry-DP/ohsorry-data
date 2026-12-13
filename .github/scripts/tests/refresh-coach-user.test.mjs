@@ -94,6 +94,39 @@ test('v2 refresh sends the configured line tuple through the same producer input
   assert.deepEqual({ ...refreshInputs[0].dump, songMap: undefined }, { ...backfillInputs[0].dump, songMap: undefined });
 });
 
+test('v2 workflow 기본 env는 v2 tuple로 갱신한다', async () => {
+  const f = fixture();
+  const expected = { model_version: 'phys-line-v2', line_version: 'phys-line-v2',
+    mean_version: 'mean-os-pattern-span-v2', q_version: 'q-samehand-2s-v1', time_axis_version: 'ta-20261004' };
+  f.deps.env = { PHYS_MODEL_VERSION: 'phys-line-v2', PHYS_LINE_VERSION: 'phys-line-v2',
+    PHYS_MEAN_VERSION: 'mean-os-pattern-span-v2', PHYS_Q_VERSION: 'q-samehand-2s-v1',
+    PHYS_TIME_AXIS_VERSION: 'ta-20261004', PHYS_ASSETS_MANIFEST_KEY: 'phys-manifest.json' };
+  let received;
+  f.deps.producePhysUser = async input => {
+    received = input.versions;
+    await input.io.put(`phys/user/${ID}.json`, '{}', null);
+    return { status: 'ready', changed: true, source_revision: 'workflow-v2' };
+  };
+
+  const result = await runRefresh({ id: ID, expectedV: V }, f.deps);
+  assert.deepEqual(received, expected);
+  assert.equal(result.phys.status, 'ready');
+  assert.equal(result.phys.puts, 1);
+  assert.deepEqual(f.calls.filter(call => call[0] === 'PUT').map(call => call[1]), [`phys/user/${ID}.json`]);
+});
+
+test('v2 model과 v3 line 혼합은 거절한다', async () => {
+  const f = fixture();
+  f.deps.env = { PHYS_MODEL_VERSION: 'phys-line-v2', PHYS_LINE_VERSION: 'phys-line-v3',
+    PHYS_MEAN_VERSION: 'mean-os-pattern-span-v2', PHYS_Q_VERSION: 'q-samehand-2s-v1',
+    PHYS_TIME_AXIS_VERSION: 'ta-20261004', PHYS_ASSETS_MANIFEST_KEY: 'phys-manifest.json' };
+  let calls = 0;
+  f.deps.producePhysUser = async () => { calls++; return { status: 'ready', changed: false }; };
+
+  const result = await runRefresh({ id: ID, expectedV: V }, f.deps);
+  assert.match(String(result.failure), /invalid_phys_v3_tuple/); assert.equal(calls, 0);
+});
+
 test('physical failure preserves its summary', async () => {
   const f = fixture({ versions: true, physFail: true });
   const result = await runRefresh({ id: ID, expectedV: V }, f.deps);
