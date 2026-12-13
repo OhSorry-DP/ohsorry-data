@@ -22,6 +22,14 @@ function versionsReady(versions) {
   return ['model_version', 'q_version', 'time_axis_version'].every((k) => typeof versions?.[k] === 'string' && versions[k]);
 }
 
+function isSupportedDpTuple(versions) {
+  if (versions?.model_version === 'phys-line-v2') return versions.line_version === 'phys-line-v2' &&
+    versions.mean_version === 'mean-os-pattern-span-v2' && versions.q_version === 'q-samehand-2s-v1' && versions.time_axis_version === 'ta-20261004';
+  if (versions?.model_version === 'phys-line-v3') return versions.line_version === 'phys-line-v3' &&
+    versions.mean_version === 'mean-os-pattern-span-v3' && versions.q_version === 'q-samehand-2s-v1' && versions.time_axis_version === 'ta-20261004';
+  return true;
+}
+
 function songMapOf(dump) {
   const source = dump?.songMap || dump?.songs;
   if (source instanceof Map) return source;
@@ -92,9 +100,10 @@ function makeRows(id, dump, charts, counts, playStyle = 'DP') {
 function isReadyFor(previous, id, versions, revision, playStyle = 'DP') {
   const absolute = previous?.absolute;
   const modelVersion = versions?.model_version;
+  const tupleVersion = modelVersion === 'phys-line-v2' || modelVersion === 'phys-line-v3';
   return previous?.schema_version === 'coach-skill-evidence/1' && previous?.iidx_id === id && previous?.play_style === playStyle &&
     absolute?.status === 'ready' && absolute.source_revision === revision &&
-    absolute.model_version === modelVersion && absolute.line_version === modelVersion &&
+    absolute.model_version === modelVersion && absolute.line_version === (tupleVersion ? versions.line_version : modelVersion) &&
     absolute.mean_version === (versions.mean_version ?? (modelVersion === 'phys-line-v2' ? 'mean-os-pattern-span-v2' : 'mean-feature-span-v1')) &&
     ['q_version', 'time_axis_version'].every((k) => absolute[k] === versions[k]);
 }
@@ -134,6 +143,7 @@ export async function producePhysUser({ id, dump, versions, manifest, io, comput
     unsupported_diff: 0, song_mapping_missing: 0, chart_missing: 0, invalid_lamp: 0 };
   if (!versionsReady(versions)) return { status: 'skipped', reason: 'versions_unset', key, source_revision: null, generated_at: generatedAt, changed: false, counts };
   if (isSp !== (versions.model_version === 'phys-line-sp-v1')) return { status: 'skipped', reason: 'model_style_mismatch', key, source_revision: null, generated_at: generatedAt, changed: false, counts };
+  if (!isSp && !isSupportedDpTuple(versions)) return { status: 'skipped', reason: 'versions_mismatch', key, source_revision: null, generated_at: generatedAt, changed: false, counts };
   if (manifest?.publishable !== true) return { status: 'skipped', reason: 'assets_unpublished', key, source_revision: null, generated_at: generatedAt, changed: false, counts };
   const client = io || await defaultIO();
   let previousRead;
@@ -151,8 +161,13 @@ export async function producePhysUser({ id, dump, versions, manifest, io, comput
     const modelHash = loaded.model.content_hash;
     const config = loaded.model.line_config ?? loaded.model;
     if (isSp && (config.model_version !== 'phys-line-sp-v1' || config.line_version !== 'phys-line-sp-v1' || config.mean_version !== 'mean-os-pattern-span-sp-v1' || !config.units || SP_AXES.some(axis => config.units[axis] !== 'notes/s/side'))) throw new Error('SP line config/version mismatch');
-    if (versions.model_version === 'phys-line-v2' && (config.model_version !== 'phys-line-v2' || config.line_version !== 'phys-line-v2' ||
-        config.mean_version !== 'mean-os-pattern-span-v2' || !config.units)) throw new Error('line config/version mismatch');
+    if (versions.model_version === 'phys-line-v2' || versions.model_version === 'phys-line-v3') {
+      const vendor = require('./vendor/physLine.js');
+      const expected = versions.model_version === 'phys-line-v3' ? vendor.CONFIG_V3 : vendor.CONFIG_V2;
+      if (['model_version', 'line_version', 'mean_version', 'q_version', 'time_axis_version'].some(field => config[field] !== versions[field] || config[field] !== expected[field]) ||
+          !Array.isArray(config.axes) || config.axes.length !== expected.axes.length || config.axes.some((axis, index) => axis !== expected.axes[index]) ||
+          !config.units || Object.keys(expected.units).some(axis => config.units[axis] !== expected.units[axis])) throw new Error('line config/version mismatch');
+    }
     const source_revision = sha256({ rows, versions, assets: [...loaded.charts].filter(([chartKey]) => rows.some((r) => r.chartKey === chartKey))
       .map(([chartKey, chart]) => [chartKey, chart.content_hash]), modelHash, configHash: config.content_hash,
       line_version: config.line_version, mean_version: config.mean_version,
@@ -164,12 +179,13 @@ export async function producePhysUser({ id, dump, versions, manifest, io, comput
     const compute = computePhysLine || require('./vendor/physLine.js').computePhysLine;
     // 계산 설정은 모델 자산이 아니라 physLine 정본 설정을 쓴다(v1 은 기본값 그대로).
     const vendor = require('./vendor/physLine.js');
-    const result = config.model_version === 'phys-line-v2' ? compute({ rows, config: vendor.CONFIG_V2 }) : isSp ? compute({ rows, config: vendor.CONFIG_SP }) : compute({ rows });
+    const result = config.model_version === 'phys-line-v2' ? compute({ rows, config: vendor.CONFIG_V2 }) :
+      config.model_version === 'phys-line-v3' ? compute({ rows, config: vendor.CONFIG_V3 }) : isSp ? compute({ rows, config: vendor.CONFIG_SP }) : compute({ rows });
     // 계산값에 리더 계약의 단위·배치 가정·검증된 자산 출처를 붙인다.
     const axes = Object.fromEntries(Object.entries(result.axes ?? {}).map(([axis, value]) => [axis, isSp ? {
       ...value, unit: 'notes/s/side', arrange_assumed: 'OFF', arrangeAssumed: true,
       provenance: value.provenance ?? { source: 'phys-assets', model_hash: modelHash, source_revision },
-    } : config.model_version === 'phys-line-v2' ? {
+    } : config.model_version === 'phys-line-v2' || config.model_version === 'phys-line-v3' ? {
       ...value,
       unit: config.units?.[axis],
       arrange_assumed: value.arrange_assumed ?? (rows.length && rows.every(row => row.arrange_assumed === rows[0].arrange_assumed)
