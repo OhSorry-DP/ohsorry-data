@@ -56,11 +56,19 @@ function engineFor(calculate = () => ({ generated: 'sp' })) {
 test('SP only updates persona and preserves all other fields', async () => {
   const client = clientFor();
   const before = original();
-  const results = await runSpOnlyBatch({ ids: [id], client, R: resources(), engine: engineFor(), songs });
+  const patternAxes = {
+    DELAY: 0.75, ZURE: null, GACHI: -0.5, DOUBLE_TRILL: null,
+    DENIM: 1.25, CN_MULTI: null, CN_OFFSET: -0.25,
+  };
+  const results = await runSpOnlyBatch({ ids: [id], client, R: resources(),
+    engine: engineFor(() => ({ generated: 'sp', patternAxes })), songs });
   assert.deepEqual(results, [{ id, updated: true }]);
   assert.equal(client.puts.length, 1);
   const written = client.puts[0].data;
-  assert.deepEqual(written.spPersona, { generated: 'sp' });
+  assert.deepEqual(written.spPersona, { generated: 'sp', patternAxes });
+  assert.deepEqual(Object.keys(written.spPersona.patternAxes), [
+    'DELAY', 'ZURE', 'GACHI', 'DOUBLE_TRILL', 'DENIM', 'CN_MULTI', 'CN_OFFSET',
+  ]);
   for (const key of ['user', 'dp', 'sp', 'persona', 'reachNps', 'spReachNps', 'nested', 'plays']) {
     assert.deepEqual(written[key], before[key]);
     assert.equal(Object.hasOwn(written, key), Object.hasOwn(before, key));

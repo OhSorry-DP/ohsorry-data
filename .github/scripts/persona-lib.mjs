@@ -714,10 +714,12 @@ export function spPersonaFor(ownSp, R) {
   const P = rich.persona;
   const i18n = {};   // ja/en 본문(head/report) — 웹 언어 버튼용. ko 는 최상위 head/report.
   for (const lang of ['ja', 'en']) { const r = R.personaLib.richReportOf(profile, lang); i18n[lang] = { head: r.head, report: r.report }; }
-  return {
+  const result = {
     head: rich.head, oneLiner: P.oneLiner, prose: P.prose, report: rich.report,
     tags: P.tags, rel: personaRelOf(P), nCharts: ownSp.length, _v: new Date().toISOString(), i18n,
   };
+  if (P.patternAxes !== undefined) result.patternAxes = P.patternAxes;
+  return result;
 }
 
 const HIST_COLS = ['song_id', 'diff', 'lamp', 'ex_score', 'played_version', 'date', 'date_kst', 'play_style', 'bp', 'note_count'];

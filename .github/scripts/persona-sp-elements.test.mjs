@@ -111,6 +111,30 @@ test('SP serving persona checks score and chart thresholds', () => {
   assert.equal(ready.n, 10);
 });
 
+test('SP serving persona maps and serializes all seven pattern axes', () => {
+  const patternAxes = {
+    DELAY: 0.75,
+    ZURE: null,
+    GACHI: -0.5,
+    DOUBLE_TRILL: null,
+    DENIM: 1.25,
+    CN_MULTI: null,
+    CN_OFFSET: -0.25,
+  };
+  const { ownSp, R } = spFixture(30);
+  const richReportOf = R.personaLib.richReportOf;
+  R.personaLib.richReportOf = (profile, lang = 'ko') => {
+    const report = richReportOf(profile, lang);
+    report.persona.patternAxes = structuredClone(patternAxes);
+    return report;
+  };
+
+  const result = spPersonaFor(ownSp, R);
+  const stored = JSON.parse(JSON.stringify(result));
+  assert.deepEqual(Object.keys(stored.patternAxes), SP_AXES.map(([key]) => key));
+  assert.deepEqual(stored.patternAxes, patternAxes);
+});
+
 test('SP serving persona preserves rel and DP', (t) => {
   const legacyAxes = [
     'DOUBLE_STAIR', 'AXIS_SPEED', 'SPIRAL_UP', 'SPIRAL_DN', 'TRILL_K4', 'TRILL_K35',
