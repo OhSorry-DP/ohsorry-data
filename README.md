@@ -139,6 +139,12 @@ https://data.iidx.in/version.json
 - 404명 사전 측정에서 「🎲 개인차」의 「패턴 성향」 줄이 227명(56.2%)에게 나온다. 테스트 569/569.
 - 배포 상태: 2026-12-13 배포 완료 — ohsorry-data push(`2715aa37a`)·Rating push(`2020119`)·엔진 모듈 gist·R2 게시(R2 lib 해시 로컬과 일치)·Web push(`5428e40`, 운영 DELAY 승인값 확인)·repersona `sp_only` 전 사용자 실행(변경 451·그대로 98·실패 1 = R2 user 문서 없는 `C394089343156`).
 
+### 2026-12-13 — SP persona 패턴 편차 정규화와 patternAxes 저장
+
+- [persona-popmean-sp.json](persona-popmean-sp.json)에 배치 전반 대비 패턴 편차 정규화 통계 `lay.patternDev`를 추가했다(`d6e31bf8e`).
+- `spPersonaFor`가 `patternAxes`를 저장하도록 했다(`c11de2b8c`).
+- 배포 상태: 로컬 커밋 완료, push·배포 전.
+
 ### 2026-12-11 — 유저★ 백필 스크립트 DP 모드와 전 유저 DP 표시 ★ 1회 백필
 
 - [backfill-sp-star.mjs](.github/scripts/backfill-sp-star.mjs)에 `--field=sp|dp`를 더했다. 기본 `sp`는 종전과 같고, `dp`는 `user.star`와 `uslice`의 `u.star`만 고치며 이전 `star`를 null로 넘겨 래칫을 푼다. 커밋 `e2bf482e4`. 테스트 14개가 통과했고 변이(래칫 해제 제거·uslice 키 바꿈)를 검출했다.
