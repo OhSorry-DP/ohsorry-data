@@ -584,6 +584,13 @@ const SP_LAYOUT_DEFS = [
   { key: 'CN_REPEAT', label: '차지연타' },
   { key: 'CN_SHAPE', label: '차지이동' },
   { key: 'CN_HOLD', label: '누른채처리' },
+  { key: 'DELAY', label: '딜레이' },
+  { key: 'ZURE', label: '즈레' },
+  { key: 'GACHI', label: '가치오시' },
+  { key: 'DOUBLE_TRILL', label: '이중트릴' },
+  { key: 'DENIM', label: '데님' },
+  { key: 'CN_MULTI', label: '다중차지' },
+  { key: 'CN_OFFSET', label: '시간차차지' },
 ];
 function computeSpLayoutProfile(rows) {
   if (!rows.length) return null;
