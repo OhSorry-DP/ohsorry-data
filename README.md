@@ -131,6 +131,14 @@ https://data.iidx.in/version.json
 
 ## 변경 이력
 
+### 2026-12-13 — SP persona 성향 7축(딜레이·즈레·가치오시·이중트릴·데님·다중차지·시간차차지)
+
+- SP persona 배치 프로파일에 성향 7축 정의를 더했다(`f6dd460ec`). 7축 점수가 null 인 채보는 관측에서 뺀다(`d52cfd3cf`).
+- repersona 에 SP 전용 갱신 경로(`--sp-only`·워크플로 입력 `sp_only`)를 더했다(`981f9fdaa`). 인구 통계가 맞지 않으면 쓰기 0건으로 멈추는 회귀 테스트를 붙였다(`0c06fde30`).
+- [persona-popmean-sp.json](persona-popmean-sp.json)에 신규 7축 μ·σ 를 추가했다(`74b46ab1b`). 운영 persona 는 gist `sp-rate-reference.json`(12-03본)을 잔차 기준으로 쓰므로 같은 기준으로 404명 SP 스윕을 따로 돌렸다. 기존 16축이 현행 파일과 ±0.07 안에서 일치하는 것을 확인했고 신규 7축만 더했다. 기존 16축·무리 4축·derived 는 그대로다.
+- 404명 사전 측정에서 「🎲 개인차」의 「패턴 성향」 줄이 227명(56.2%)에게 나온다. 테스트 569/569.
+- 배포 상태: push·배포 진행 중.
+
 ### 2026-12-11 — 유저★ 백필 스크립트 DP 모드와 전 유저 DP 표시 ★ 1회 백필
 
 - [backfill-sp-star.mjs](.github/scripts/backfill-sp-star.mjs)에 `--field=sp|dp`를 더했다. 기본 `sp`는 종전과 같고, `dp`는 `user.star`와 `uslice`의 `u.star`만 고치며 이전 `star`를 null로 넘겨 래칫을 푼다. 커밋 `e2bf482e4`. 테스트 14개가 통과했고 변이(래칫 해제 제거·uslice 키 바꿈)를 검출했다.
