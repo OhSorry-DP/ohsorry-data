@@ -137,7 +137,7 @@ https://data.iidx.in/version.json
 - repersona 에 SP 전용 갱신 경로(`--sp-only`·워크플로 입력 `sp_only`)를 더했다(`981f9fdaa`). 인구 통계가 맞지 않으면 쓰기 0건으로 멈추는 회귀 테스트를 붙였다(`0c06fde30`).
 - [persona-popmean-sp.json](persona-popmean-sp.json)에 신규 7축 μ·σ 를 추가했다(`74b46ab1b`). 운영 persona 는 gist `sp-rate-reference.json`(12-03본)을 잔차 기준으로 쓰므로 같은 기준으로 404명 SP 스윕을 따로 돌렸다. 기존 16축이 현행 파일과 ±0.07 안에서 일치하는 것을 확인했고 신규 7축만 더했다. 기존 16축·무리 4축·derived 는 그대로다.
 - 404명 사전 측정에서 「🎲 개인차」의 「패턴 성향」 줄이 227명(56.2%)에게 나온다. 테스트 569/569.
-- 배포 상태: push·배포 진행 중.
+- 배포 상태: 2026-12-13 배포 완료 — ohsorry-data push(`2715aa37a`)·Rating push(`2020119`)·엔진 모듈 gist·R2 게시(R2 lib 해시 로컬과 일치)·Web push(`5428e40`, 운영 DELAY 승인값 확인)·repersona `sp_only` 전 사용자 실행(변경 451·그대로 98·실패 1 = R2 user 문서 없는 `C394089343156`).
 
 ### 2026-12-11 — 유저★ 백필 스크립트 DP 모드와 전 유저 DP 표시 ★ 1회 백필
 
