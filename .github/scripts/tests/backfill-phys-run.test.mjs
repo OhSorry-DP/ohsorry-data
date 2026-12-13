@@ -107,3 +107,37 @@ test('resume의 manifest hash mismatch는 runner가 checkpoint를 분리한다',
     },
   });
 });
+
+test('v2 workflow default env continues to pass the v2 tuple and manifest', async () => {
+  const env = {
+    PHYS_MODEL_VERSION: 'phys-line-v2',
+    PHYS_LINE_VERSION: 'phys-line-v2',
+    PHYS_MEAN_VERSION: 'mean-os-pattern-span-v2',
+    PHYS_Q_VERSION: 'q-samehand-2s-v1',
+    PHYS_TIME_AXIS_VERSION: 'ta-20261004',
+    MODEL_VERSION: 'phys-line-v2',
+  };
+  const r2 = { read: async key => key === 'phys/manifest/phys-line-v2.json' ? { body: '{"publishable":true}' } : null, put: async () => assert.fail('dry PUT') };
+  let resultValue;
+  const returned = await run(env, { r2, cores: () => 1, runBackfill: async (options, deps) => {
+    assert.deepEqual(options.versions, { model_version: 'phys-line-v2', line_version: 'phys-line-v2', mean_version: 'mean-os-pattern-span-v2', q_version: 'q-samehand-2s-v1', time_axis_version: 'ta-20261004' });
+    assert.equal(options.manifestPath, 'phys/manifest/phys-line-v2.json');
+    assert.equal(await deps.readFile(options.manifestPath), '{"publishable":true}');
+    resultValue = { ready: 1 };
+    return resultValue;
+  } });
+  assert.equal(returned, resultValue);
+});
+
+test('explicit v3 runner selection uses the v3 tuple and manifest', async () => {
+  const r2 = { read: async key => key === 'phys/manifest/phys-line-v3.json' ? { body: '{"publishable":true}' } : null, put: async () => assert.fail('dry PUT') };
+  let captured;
+  await run({ MODEL_VERSION: 'phys-line-v3', Q_VERSION: 'wrong', TIME_AXIS_VERSION: 'wrong' }, { r2, cores: () => 1, runBackfill: async (options, deps) => {
+    captured = options;
+    assert.deepEqual(options.versions, { model_version: 'phys-line-v3', line_version: 'phys-line-v3', mean_version: 'mean-os-pattern-span-v3', q_version: 'q-samehand-2s-v1', time_axis_version: 'ta-20261004' });
+    assert.equal(options.manifestPath, 'phys/manifest/phys-line-v3.json');
+    assert.equal(await deps.readFile(options.manifestPath), '{"publishable":true}');
+    return { ready: 1 };
+  } });
+  assert.equal(captured.dryRun, true);
+});

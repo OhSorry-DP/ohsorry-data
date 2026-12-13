@@ -122,3 +122,59 @@ test('backfill은 덤프의 누락된 곡 매핑을 공유하고 원 예외를 �
   assert.equal(result.failed, 2);
   assert.deepEqual(result.failures[0], { id: 'A', reason: 'generation_failed', error_message: message.slice(0, 200) });
 });
+
+test('explicit v3 backfill uses the fixed tuple and manifest', async () => {
+  const parsed = parseArgs(['--users-list', 'users.json', '--manifest', 'phys/manifest/phys-line-v3.json', '--model-version', 'phys-line-v3']);
+  assert.equal(parsed.manifestPath, 'phys/manifest/phys-line-v3.json');
+  assert.deepEqual(parsed.versions, { model_version: 'phys-line-v3', line_version: 'phys-line-v3', mean_version: 'mean-os-pattern-span-v3', q_version: 'q-samehand-2s-v1', time_axis_version: 'ta-20261004' });
+  const f = await fixture(['A']);
+  let received;
+  const reads = [];
+  const result = await runBackfill(options({ ...parsed, versions: parsed.versions }), { ...f,
+    readFile: async file => { reads.push(file); return f.readFile(file); },
+    produce: async args => { received = args.versions; return { status: 'planned' }; },
+  });
+  assert.equal(result.ready, 1);
+  assert.deepEqual(reads, ['users.json', 'phys/manifest/phys-line-v3.json']);
+  assert.deepEqual(received, parsed.versions);
+});
+
+test('v3 rejects a mixed mean tuple before IO', async () => {
+  let reads = 0, writes = 0;
+  await assert.rejects(runBackfill(options({ versions: { model_version: 'phys-line-v3', line_version: 'phys-line-v3', mean_version: 'mean-os-pattern-span-v2', q_version: 'q-samehand-2s-v1', time_axis_version: 'ta-20261004' } }), {
+    readFile: async () => { reads++; return '{}'; },
+    r2: { put: async () => { writes++; } },
+  }), /phys-line-v3 version tuple mismatch/);
+  await assert.rejects(runBackfill(options({ versions: { model_version: 'phys-line-v2', line_version: 'phys-line-v3', mean_version: 'mean-os-pattern-span-v3', q_version: 'q-samehand-2s-v1', time_axis_version: 'ta-20261004' } }), {
+    readFile: async () => { reads++; return '{}'; },
+    r2: { put: async () => { writes++; } },
+  }), /phys-line-v3 version tuple mismatch/);
+  assert.equal(reads, 0);
+  assert.equal(writes, 0);
+});
+
+test('v2 backfill continues to pass the v2 tuple', async () => {
+  const f = await fixture(['A']);
+  const selected = parseArgs(['--users-list', 'users.json', '--manifest', 'phys/manifest/phys-line-v2.json', '--model-version', 'phys-line-v2']);
+  let received;
+  const result = await runBackfill(options({ versions: { ...selected.versions, q_version: 'q1', time_axis_version: 't1' } }), { ...f,
+    produce: async args => { received = args.versions; return { status: 'planned' }; },
+  });
+  assert.equal(result.ready, 1);
+  assert.equal(received.model_version, 'phys-line-v2');
+  assert.equal(received.line_version, 'phys-line-v2');
+  assert.equal(received.mean_version, 'mean-os-pattern-span-v2');
+});
+
+test('SP backfill continues to use the SP dump and tuple', async () => {
+  const selected = parseArgs(['--users-list', 'users.json', '--manifest', 'phys/manifest/phys-line-sp-v1.json', '--model-version', 'phys-line-sp-v1']);
+  const f = await fixture(['A']);
+  f.getDump = async id => JSON.stringify({ id, sp: [{ song_id: 1 }] });
+  let received;
+  const result = await runBackfill(options({ versions: selected.versions }), { ...f,
+    produce: async args => { received = { versions: args.versions, playStyle: args.playStyle }; return { status: 'planned' }; },
+  });
+  assert.equal(result.ready, 1);
+  assert.equal(received.playStyle, 'SP');
+  assert.deepEqual(received.versions, selected.versions);
+});

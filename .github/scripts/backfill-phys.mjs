@@ -14,6 +14,10 @@ const SP_MODEL = 'phys-line-sp-v1';
 const SP_MEAN = 'mean-os-pattern-span-sp-v1';
 const SP_Q = 'q-samehand-2s-v1';
 const SP_TIME = 'ta-20261004';
+const V3_MODEL = 'phys-line-v3';
+const V3_MEAN = 'mean-os-pattern-span-v3';
+const V3_Q = 'q-samehand-2s-v1';
+const V3_TIME = 'ta-20261004';
 
 export function parseArgs(args) {
   const options = { limit: 50, dryRun: true, only: null };
@@ -38,10 +42,12 @@ export function parseArgs(args) {
   options.usersList = values.get('--users-list'); options.manifestPath = values.get('--manifest');
   const modelVersion = values.get('--model-version') || null;
   const v2 = modelVersion === 'phys-line-v2';
+  const v3 = modelVersion === V3_MODEL;
   const sp = modelVersion === SP_MODEL;
   options.versions = { model_version: modelVersion,
-    ...(v2 ? { line_version: modelVersion, mean_version: 'mean-os-pattern-span-v2' } : sp ? { line_version: SP_MODEL, mean_version: SP_MEAN } : {}),
-    q_version: sp ? SP_Q : values.get('--q-version') || null, time_axis_version: sp ? SP_TIME : values.get('--time-axis-version') || null };
+    ...(v2 ? { line_version: modelVersion, mean_version: 'mean-os-pattern-span-v2' } : v3 ? { line_version: V3_MODEL, mean_version: V3_MEAN } : sp ? { line_version: SP_MODEL, mean_version: SP_MEAN } : {}),
+    q_version: sp || v3 ? (sp ? SP_Q : V3_Q) : values.get('--q-version') || null,
+    time_axis_version: sp || v3 ? (sp ? SP_TIME : V3_TIME) : values.get('--time-axis-version') || null };
   if (values.has('--only')) options.only = [...new Set(values.get('--only').split(',').filter(Boolean))];
   if (options.only?.some(id => !VALID_ID.test(id))) throw new Error('--only에 유효하지 않은 ID가 있습니다');
   if (values.has('--shard') || values.has('--shards')) {
@@ -99,6 +105,11 @@ const readJson = async file => JSON.parse(await fs.readFile(file, 'utf8'));
 const versionsEqual = (a, b) => ['model_version', 'line_version', 'mean_version', 'q_version', 'time_axis_version'].every(k => (a?.[k] ?? null) === (b?.[k] ?? null));
 
 export async function runBackfill(options, deps = {}) {
+  const versions = options.versions;
+  const v3Tuple = { model_version: V3_MODEL, line_version: V3_MODEL, mean_version: V3_MEAN, q_version: V3_Q, time_axis_version: V3_TIME };
+  const hasV3Line = versions?.line_version === V3_MODEL || versions?.mean_version === V3_MEAN;
+  if ((versions?.model_version === V3_MODEL && !versionsEqual(versions, v3Tuple)) ||
+      (versions?.model_version !== V3_MODEL && hasV3Line)) throw new Error('phys-line-v3 version tuple mismatch');
   const now = deps.now || (() => new Date());
   const wallStart = now().getTime(), cpuStart = process.cpuUsage();
   const readFile = deps.readFile || (file => fs.readFile(file, 'utf8'));
@@ -110,7 +121,6 @@ export async function runBackfill(options, deps = {}) {
   const shardIds = shardUserIds(idsAll, options.shard, options.shards);
   const ids = options.only ? shardIds.filter(id => options.only.includes(id)) : shardIds;
   const limit = options.shards != null && options.limit === 0 ? ids.length : Math.min(options.limit, ids.length);
-  const versions = options.versions;
   const summary = { attempted: 0, ready: 0, skipped: 0, failed: 0, next_cursor: 0, versions, manifest_hash: manifestHash, failures: [] };
   const checkpointPath = options.resume;
   let checkpoint = { schema: CHECKPOINT_SCHEMA, versions, manifest_hash: manifestHash, content_hash: contentHash, cursor: 0, success: {}, failures: {} };
