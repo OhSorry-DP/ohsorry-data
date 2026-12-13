@@ -8,6 +8,7 @@ import { loadPhysAssets, sha256 } from '../phys-assets.mjs';
 const versions = { model_version: 'phys-line-v1', q_version: 'q1', time_axis_version: 't1' };
 const axes = ['STAIR_UP', 'STAIR_DN', 'DOUBLE_STAIR', 'KEIMA', 'SPIRAL_UP', 'SPIRAL_DN', 'JUMP_WIDE', 'HSTAIR_SYM', 'HSTAIR_ASYM', 'CN'];
 const axesV2 = ['NOTES', 'CHORD', 'PEAK', 'CHARGE', 'SCRATCH', 'PHRASE', 'JACK', 'TRILL', 'RAND', 'STAIR_UP_L', 'STAIR_UP_R', 'STAIR_DN_L', 'STAIR_DN_R', 'K1_L', 'K1_R', 'K2_L', 'K2_R', 'K3_L', 'K3_R', 'K4_L', 'K4_R', 'K5_L', 'K5_R', 'K6_L', 'K6_R', 'K7_L', 'K7_R', 'DOUBLE_STAIR_L', 'DOUBLE_STAIR_R', 'KEIMA_L', 'KEIMA_R', 'HSTAIR_ONEHAND', 'HSTAIR_SYNC', 'HSTAIR_SAMESHAPE', 'HSTAIR_DIFFSHAPE'];
+const axesV3 = [...axesV2, 'HSTAIR_ONEHAND_L', 'HSTAIR_ONEHAND_R'];
 test('불변 게시본 원문을 묶음과 개별 파일에서 그대로 검증한다', async (t) => {
   const root = new URL('../../../../ohSorryRating/experiments/phys-proto/out/phys-assets/phys-line-v1/', import.meta.url);
   let raw;
@@ -225,4 +226,70 @@ test('v2 rejects mixed axis sets, extra feature fields, and inconsistent span ra
     f.manifest.assets[0].content_hash = JSON.parse(raw).content_hash; f.manifest.charts[0].content_hash = JSON.parse(raw).content_hash;
     await assert.rejects(loadPhysAssets({ versions: f.v, manifest: f.manifest, getText: f.getText }), /features invalid/);
   }
+});
+
+function v3Fixture() {
+  const v = { model_version: 'phys-line-v3', q_version: 'q-samehand-2s-v1', time_axis_version: 'ta-20261004' };
+  const units = Object.fromEntries(axesV3.map(axis => [axis, ['HSTAIR_SYNC', 'HSTAIR_SAMESHAPE', 'HSTAIR_DIFFSHAPE'].includes(axis) ? 'notes/s/both-hands' : 'notes/s/hand']));
+  const config = { schema_version: 'phys-line-config/1', ...v, line_version: 'phys-line-v3', mean_version: 'mean-os-pattern-span-v3', axes: [...axesV3], units };
+  config.content_hash = sha256(config);
+  const model = hashed({ schema_version: 'phys-model/1', purpose: 'clear', variant: 'baseline-2s', covariates: 'physical', ...v,
+    source_revision: 'local', generated_at: '2026-10-05T00:00:00Z', line_config: config,
+    mean: Object.fromEntries(axesV3.map(axis => [axis, { meanNps: 0 }])) });
+  const chartKey = 'song/v3|ANOTHER';
+  const features = Object.fromEntries(axesV3.map(axis => [axis, { meanNps: null, duration: 0, notes: 0 }]));
+  const chart = hashed({ schema_version: 'phys-chart/1', chartKey, ...v, notes: 0, duration: 0, features });
+  const entry = { chartKey, key: `phys/chart/${v.model_version}/${encodeURIComponent(chartKey)}.json`, content_hash: chart.content_hash, ...v };
+  const manifest = { schema_version: 'phys-assets-manifest/1', publishable: true, ...v,
+    model: { key: `phys/model/${v.model_version}.json`, content_hash: model.content_hash }, charts: [entry], assets: [entry] };
+  const objects = new Map([[manifest.model.key, rawAsset(model)], [entry.key, rawAsset(chart)]]);
+  manifest.model.file_sha256 = sha256(objects.get(manifest.model.key)); entry.file_sha256 = sha256(objects.get(entry.key));
+  return { v, config, model, manifest, chart, chartKey, objects, getText: async key => objects.get(key) };
+}
+
+test('v3 정본 바이트 일치', async () => {
+  const source = await fs.readFile(new URL('../../../../ohSorryRating/modules/physLine.js', import.meta.url));
+  const vendor = await fs.readFile(new URL('../vendor/physLine.js', import.meta.url));
+  assert.deepEqual(vendor, source);
+});
+
+test('v3 모델과 37축 허용', async () => {
+  const f = v3Fixture();
+  const loaded = await loadPhysAssets({ versions: f.v, manifest: f.manifest, getText: f.getText });
+  assert.equal(loaded.status, 'ready');
+  assert.deepEqual(loaded.model.line_config.axes, axesV3);
+  assert.equal(Object.keys(loaded.charts.get(f.chartKey).features).length, 37);
+  assert.equal(loaded.charts.get(f.chartKey).features.HSTAIR_ONEHAND_R.meanNps, null);
+});
+
+test('v3 축 순서 또는 단위 오류 거절', async () => {
+  for (const mutate of [
+    f => { f.model.line_config.axes[35] = 'HSTAIR_ONEHAND_R'; f.model.line_config.axes[36] = 'HSTAIR_ONEHAND_L'; },
+    f => { f.model.line_config.units.HSTAIR_ONEHAND_L = 'notes/s/both-hands'; },
+  ]) {
+    const f = v3Fixture(); mutate(f);
+    f.model.line_config.content_hash = sha256(Object.fromEntries(Object.entries(f.model.line_config).filter(([key]) => key !== 'content_hash')));
+    f.model.content_hash = undefined;
+    const modelClean = { ...f.model }; delete modelClean.content_hash;
+    f.model = hashed(modelClean);
+    const raw = rawAsset(f.model); f.objects.set(f.manifest.model.key, raw);
+    f.manifest.model.content_hash = f.model.content_hash; f.manifest.model.file_sha256 = sha256(raw);
+    await assert.rejects(loadPhysAssets({ versions: f.v, manifest: f.manifest, getText: f.getText }), /immutable line (config mismatch|units mismatch)/);
+  }
+});
+
+test('v2에 v3 축 혼입 거절', async () => {
+  const f = v2Fixture();
+  const modelKey = f.manifest.model.key;
+  const raw = JSON.parse(f.objects.get(modelKey));
+  raw.line_config.axes.push('HSTAIR_ONEHAND_L', 'HSTAIR_ONEHAND_R');
+  raw.line_config.units.HSTAIR_ONEHAND_L = 'notes/s/hand';
+  raw.line_config.units.HSTAIR_ONEHAND_R = 'notes/s/hand';
+  raw.mean.HSTAIR_ONEHAND_L = { meanNps: 0 }; raw.mean.HSTAIR_ONEHAND_R = { meanNps: 0 };
+  raw.line_config.content_hash = sha256(Object.fromEntries(Object.entries(raw.line_config).filter(([key]) => key !== 'content_hash')));
+  const modelClean = { ...raw }; delete modelClean.content_hash;
+  const changed = hashed(modelClean); const changedRaw = rawAsset(changed);
+  f.objects.set(modelKey, changedRaw); f.manifest.model.content_hash = changed.content_hash;
+  f.manifest.model.file_sha256 = sha256(changedRaw);
+  await assert.rejects(loadPhysAssets({ versions: f.v, manifest: f.manifest, getText: f.getText }), /immutable line config mismatch/);
 });
