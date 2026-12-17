@@ -22,7 +22,7 @@ const DIFF_TO_TEXTAGE = { BEGINNER: 'DB', NORMAL: 'DN', HYPER: 'DH', ANOTHER: 'D
 const DP_DIFF_TO_KEY = { NORMAL: 'DP_NOR', HYPER: 'DP_HYP', ANOTHER: 'DP_ANO', LEGGENDARIA: 'DP_LEG' };
 const MIN_CHARTS = 30;   // 표본 부족 시 persona 생략 (cold-start)
 
-export const HANDDIFF_MEASUREMENT_VERSION = 'handdiff-residual-v1';
+export const HANDDIFF_MEASUREMENT_VERSION = 'handdiff-residual-v2';
 const HANDDIFF_VALIDATED = new WeakMap();
 const HANDDIFF_CHART_KEYS = new Set(['DP_NOR', 'DP_HYP', 'DP_ANO', 'DP_LEG']);
 const HANDDIFF_IDS = Array.from({ length: 64 }, (_, i) => String(i + 1).padStart(2, '0'));
@@ -120,23 +120,27 @@ export function handDiffForEntries(entries, scoreData) {
     const songId = entry.chartId.slice(0, splitAt), chartKey = entry.chartId.slice(splitAt + 1);
     if (!songId || !HANDDIFF_CHART_KEYS.has(chartKey)) return { calculated: false, reason: 'chart_id_invalid' };
     const chartId = `${songId}|${chartKey}`;
-    if (charts.has(chartId)) {
-      const previous = charts.get(chartId);
-      if (previous.residual === entry.residual && previous.arrange === (entry.arrange == null ? 0 : entry.arrange)) continue;
-      return { calculated: false, reason: 'duplicate_chart' };
-    }
-    if (validated.failedKeys.has(chartId)) {
-      charts.set(chartId, { residual: entry.residual, record: null, arrange: 0 });
-      continue;
-    }
-    const record = scoreData.scores[songId]?.[chartKey];
-    if (!record) return { calculated: false, reason: 'unregistered_chart' };
     const arrange = entry.arrange == null ? 0 : entry.arrange;
     if (!Number.isInteger(arrange) || arrange < 0 || arrange > 7) return { calculated: false, reason: 'arrange_invalid' };
-    charts.set(chartId, { residual: entry.residual, record, arrange });
+    let chart = charts.get(chartId);
+    if (!chart) {
+      if (!validated.failedKeys.has(chartId)) {
+        const record = scoreData.scores[songId]?.[chartKey];
+        if (!record) return { calculated: false, reason: 'unregistered_chart' };
+        chart = { entries: [], stages: new Set(), record, arrange };
+      } else chart = { entries: [], stages: new Set(), record: null, arrange };
+      charts.set(chartId, chart);
+    } else if (chart.arrange !== arrange) return { calculated: false, reason: 'duplicate_chart' };
+    const stage = entry.stage == null ? null : entry.stage;
+    if (stage !== null && !['ec', 'hc', 'exh'].includes(stage)) return { calculated: false, reason: 'entry_invalid' };
+    const stageKey = stage === null ? '' : stage;
+    if (chart.stages.has(stageKey)) return { calculated: false, reason: 'duplicate_chart' };
+    chart.stages.add(stageKey);
+    chart.entries.push(entry);
   }
   if (!charts.size) return { calculated: false, reason: 'no_valid_residuals' };
-  const meanResidual = [...charts.values()].reduce((sum, chart) => sum + chart.residual, 0) / charts.size;
+  const totalEntries = [...charts.values()].reduce((sum, chart) => sum + chart.entries.length, 0);
+  const meanResidual = [...charts.values()].reduce((sum, chart) => sum + chart.entries.reduce((entrySum, entry) => entrySum + entry.residual, 0), 0) / totalEntries;
   const axes = { p: new Map(), f: new Map(), d: new Map() };
   for (const chart of charts.values()) {
     if (!chart.record) continue;
@@ -145,8 +149,10 @@ export function handDiffForEntries(entries, scoreData) {
       const transformedId = layer === 'p' ? 'p' : transformHandDiffId(id, chart.arrange, layer, validated.mirrorDetails);
       const aggregate = axes[layer].get(transformedId) || { weighted: 0, weightSum: 0, n: 0 };
       const weight = score / 100;
-      aggregate.weighted += weight * chart.residual;
-      aggregate.weightSum += weight;
+      for (const entry of chart.entries) {
+        aggregate.weighted += weight * entry.residual;
+        aggregate.weightSum += weight;
+      }
       aggregate.n += 1;
       axes[layer].set(transformedId, aggregate);
     };

@@ -190,6 +190,9 @@ test('운영 점수 자원은 한 번 파싱해 공유하고 잔차는 richRepor
       return richReportOf(profile, lang);
     };
     const first = personaFor(chartsFromGridRows(rows, meta), R);
+    assert.deepEqual(reportProfiles[0].handDiff, {
+      ...handDiffForEntries(currentEntries, scores).handDiff, calculated: true,
+    });
     currentEntries = rows.map((row, i) => ({ chartId: `${row.textage_song_id}|DP_ANO`, residual: i / rows.length }));
     currentEntries[0] = { ...currentEntries[0], chartId: 'unregistered|DP_ANO' };
     const second = personaFor(chartsFromGridRows(rows, meta), R);
@@ -541,7 +544,7 @@ function handDiffResource(scores = {}, failed = []) {
 }
 
 test('H6a 점수 자원은 주입 fetch로 로드하고 64종 손 MIRROR를 검증한다', async () => {
-  assert.equal(HANDDIFF_MEASUREMENT_VERSION, 'handdiff-residual-v1');
+  assert.equal(HANDDIFF_MEASUREMENT_VERSION, 'handdiff-residual-v2');
   const resource = handDiffResource({ song: { DP_NOR: { p: 40, f: { '0101': 40 }, d: { '0101': 40 } } } });
   let requestedUrl;
   const loaded = await loadHandDiffScores({ url: 'fixture', fetch: async (url) => {
@@ -596,7 +599,6 @@ test('H6a 40점과 n=10은 포함하고 39점과 n=9는 제외하며 실패 차�
   entries.push({ chartId: 'low|DP_NOR', residual: 0, arrange: 0 });
   const resource = handDiffResource(scores, [['failed', 'DP_NOR']]);
   entries.push({ chartId: 'failed|DP_NOR', residual: 10, arrange: 0 });
-  entries.push({ ...entries[0] });
   const result = handDiffForEntries(entries, resource);
   assert.deepEqual(result, { calculated: true, handDiff: { p: { mean: -10 / 12, n: 10 }, d: { '0101': { mean: -10 / 12, n: 10 } } } });
 
@@ -614,5 +616,64 @@ test('H6a 빈 적격 축과 계산 불가를 구분하고 미등록·실패 차�
   assert.deepEqual(handDiffForEntries([{ chartId: 'failed|DP_NOR', residual: 1 }], resource), { calculated: true, handDiff: {} });
   assert.deepEqual(handDiffForEntries([{ chartId: 'missing|DP_NOR', residual: 1 }], resource), { calculated: false, reason: 'unregistered_chart' });
   assert.deepEqual(handDiffForEntries([], resource), { calculated: false, reason: 'no_valid_residuals' });
-  assert.deepEqual(handDiffForEntries([{ chartId: 'low|DP_NOR', residual: 1 }, { chartId: 'low|DP_NOR', residual: 2 }], resource), { calculated: false, reason: 'duplicate_chart' });
+});
+
+test('H6a3 엔트리 단위 잔차 누적과 고유 차트 수를 계산한다', () => {
+  const score = { p: 50, f: { '0101': 50 }, d: { '0101': 50 } };
+  const stageEntries = [], stageScores = {};
+  for (let i = 0; i < 10; i += 1) {
+    stageScores[`s${i}`] = { DP_NOR: score };
+    for (const [stageIndex, stage] of ['ec', 'hc', 'exh'].entries()) stageEntries.push({
+      chartId: `s${i}|DP_NOR`, stage, residual: i === 0 ? stageIndex + 1 : 0, arrange: 0,
+    });
+  }
+  const stageResource = (failed = []) => handDiffResource(stageScores, failed);
+  const stageResult = handDiffForEntries([...stageEntries, { chartId: 'failed|DP_NOR', stage: 'ec', residual: 6, arrange: 0 }], stageResource([['failed', 'DP_NOR']]));
+  assert.deepEqual(stageResult, { calculated: true, handDiff: {
+    p: { mean: 6 / 30 - 12 / 31, n: 10 }, f: { '0101': { mean: 6 / 30 - 12 / 31, n: 10 } }, d: { '0101': { mean: 6 / 30 - 12 / 31, n: 10 } },
+  } });
+  const sameResidualResult = handDiffForEntries([
+    ...stageEntries.map((entry) => ({ ...entry, residual: 2 })),
+    { chartId: 'failed|DP_NOR', stage: 'ec', residual: 6, arrange: 0 },
+  ], stageResource([['failed', 'DP_NOR']]));
+  assert.deepEqual(sameResidualResult, { calculated: true, handDiff: {
+    p: { mean: 2 - 66 / 31, n: 10 }, f: { '0101': { mean: 2 - 66 / 31, n: 10 } }, d: { '0101': { mean: 2 - 66 / 31, n: 10 } },
+  } });
+  assert.deepEqual(handDiffForEntries([stageEntries[0], { ...stageEntries[0] }], stageResource()), { calculated: false, reason: 'duplicate_chart' });
+  assert.deepEqual(handDiffForEntries([
+    { chartId: 's0|DP_NOR', residual: 1, arrange: 0 }, { chartId: 's0|DP_NOR', residual: 1, arrange: 0 },
+  ], stageResource()), { calculated: false, reason: 'duplicate_chart' });
+  assert.deepEqual(handDiffForEntries([stageEntries[0], { ...stageEntries[1], arrange: 1 }], stageResource()), { calculated: false, reason: 'duplicate_chart' });
+
+  const nineScores = {}, nineEntries = [];
+  for (let i = 0; i < 9; i += 1) {
+    nineScores[`n${i}`] = { DP_NOR: score };
+    for (const [stageIndex, stage] of ['ec', 'hc', 'exh'].entries()) nineEntries.push({
+      chartId: `n${i}|DP_NOR`, stage, residual: stageIndex, arrange: 0,
+    });
+  }
+  assert.deepEqual(handDiffForEntries(nineEntries, handDiffResource(nineScores)), { calculated: true, handDiff: {} });
+
+  const tenScores = {}, tenEntries = [];
+  for (let i = 0; i < 10; i += 1) {
+    tenScores[`t${i}`] = { DP_NOR: score };
+    for (const [stageIndex, stage] of ['ec', 'hc', 'exh'].entries()) tenEntries.push({
+      chartId: `t${i}|DP_NOR`, stage, residual: stageIndex, arrange: 0,
+    });
+  }
+  assert.deepEqual(handDiffForEntries(tenEntries, handDiffResource(tenScores)), { calculated: true, handDiff: {
+    p: { mean: 0, n: 10 }, f: { '0101': { mean: 0, n: 10 } }, d: { '0101': { mean: 0, n: 10 } },
+  } });
+
+  const unequalScores = {}, unequalEntries = [];
+  for (let i = 0; i < 10; i += 1) {
+    unequalScores[`u${i}`] = { DP_NOR: score };
+    unequalEntries.push({ chartId: `u${i}|DP_NOR`, stage: 'ec', residual: 0, arrange: 0 });
+    if (i < 5) unequalEntries.push({ chartId: `u${i}|DP_NOR`, stage: 'hc', residual: 2, arrange: 0 });
+  }
+  const failedEntries = ['ec', 'hc', 'exh'].map((stage, i) => ({ chartId: 'failed|DP_NOR', stage, residual: 4 + i, arrange: 0 }));
+  const unequalResult = handDiffForEntries([...unequalEntries, ...failedEntries], handDiffResource(unequalScores, [['failed', 'DP_NOR']]));
+  const expectedMean = (5 * (0.5 * 0 + 0.5 * 2) + 5 * (0.5 * 0)) / (5 * 1 + 5 * 0.5) - 25 / 18;
+  assert.equal(unequalResult.handDiff.p.n, 10);
+  assert.ok(Math.abs(unequalResult.handDiff.p.mean - expectedMean) < 1e-12);
 });
