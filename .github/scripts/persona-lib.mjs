@@ -22,6 +22,154 @@ const DIFF_TO_TEXTAGE = { BEGINNER: 'DB', NORMAL: 'DN', HYPER: 'DH', ANOTHER: 'D
 const DP_DIFF_TO_KEY = { NORMAL: 'DP_NOR', HYPER: 'DP_HYP', ANOTHER: 'DP_ANO', LEGGENDARIA: 'DP_LEG' };
 const MIN_CHARTS = 30;   // 표본 부족 시 persona 생략 (cold-start)
 
+export const HANDDIFF_MEASUREMENT_VERSION = 'handdiff-residual-v1';
+const HANDDIFF_VALIDATED = new WeakMap();
+const HANDDIFF_CHART_KEYS = new Set(['DP_NOR', 'DP_HYP', 'DP_ANO', 'DP_LEG']);
+const HANDDIFF_IDS = Array.from({ length: 64 }, (_, i) => String(i + 1).padStart(2, '0'));
+
+// H5 점수 자원의 스키마와 손별 MIRROR 대응표를 검증한다.
+export function validateHandDiffScores(data) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new TypeError('handDiff score resource must be an object');
+  const meta = data._meta;
+  if (!meta || typeof meta !== 'object' || meta.scoreVersion !== 'handdiff-score-v1') throw new TypeError('handDiff score resource has invalid metadata');
+  if (!meta.mirrorDetails || typeof meta.mirrorDetails !== 'object' || Array.isArray(meta.mirrorDetails)) throw new TypeError('handDiff mirrorDetails must be an object');
+  const mirror = meta.mirrorDetails;
+  const mirrorKeys = Object.keys(mirror);
+  if (mirrorKeys.length !== 64 || HANDDIFF_IDS.some((id) => !Object.prototype.hasOwnProperty.call(mirror, id))) throw new TypeError('handDiff mirrorDetails must contain IDs 01 through 64');
+  for (const id of HANDDIFF_IDS) {
+    const mapped = mirror[id];
+    if (!HANDDIFF_IDS.includes(mapped) || mirror[mapped] !== id) throw new TypeError(`handDiff mirrorDetails has invalid mapping for ${id}`);
+  }
+  if (!data.scores || typeof data.scores !== 'object' || Array.isArray(data.scores)) throw new TypeError('handDiff scores must be an object');
+  if (!Array.isArray(data.failed)) throw new TypeError('handDiff failed must be an array');
+  const seen = new Set();
+  const addChart = (songId, chartKey, kind) => {
+    if (typeof songId !== 'string' || songId.length === 0 || !HANDDIFF_CHART_KEYS.has(chartKey)) throw new TypeError(`handDiff ${kind} has invalid chart key`);
+    const key = `${songId}|${chartKey}`;
+    if (seen.has(key)) throw new TypeError(`handDiff chart is duplicated or both successful and failed: ${key}`);
+    seen.add(key);
+  };
+  let successCount = 0;
+  for (const [songId, charts] of Object.entries(data.scores)) {
+    if (!charts || typeof charts !== 'object' || Array.isArray(charts)) throw new TypeError(`handDiff scores for ${songId} must be an object`);
+    for (const [chartKey, record] of Object.entries(charts)) {
+      addChart(songId, chartKey, 'scores');
+      successCount += 1;
+      if (!record || typeof record !== 'object' || Array.isArray(record)) throw new TypeError(`handDiff score record is invalid: ${songId}|${chartKey}`);
+      if (record.p !== undefined && (!Number.isInteger(record.p) || record.p < 1 || record.p > 100)) throw new TypeError(`handDiff parent score is invalid: ${songId}|${chartKey}`);
+      for (const axis of ['f', 'd']) {
+        const values = record[axis];
+        if (values === undefined) continue;
+        if (!values || typeof values !== 'object' || Array.isArray(values)) throw new TypeError(`handDiff ${axis} scores are invalid: ${songId}|${chartKey}`);
+        for (const [id, score] of Object.entries(values)) {
+          const smallIds = HANDDIFF_IDS.slice(0, 16);
+          const validId = id.length === 4 && (axis === 'f'
+            ? smallIds.includes(id.slice(0, 2)) && smallIds.includes(id.slice(2, 4))
+            : HANDDIFF_IDS.includes(id.slice(0, 2)) && HANDDIFF_IDS.includes(id.slice(2, 4)));
+          if (!validId || !Number.isInteger(score) || score < 1 || score > 100) throw new TypeError(`handDiff ${axis} score is invalid: ${songId}|${chartKey}|${id}`);
+        }
+      }
+    }
+  }
+  for (const item of data.failed) {
+    if (!Array.isArray(item) || item.length !== 2) throw new TypeError('handDiff failed entry must be [songId, chartKey]');
+    addChart(item[0], item[1], 'failed');
+  }
+  if (!Number.isInteger(meta.successCount) || meta.successCount !== successCount
+    || !Number.isInteger(meta.failedCount) || meta.failedCount !== data.failed.length
+    || !Number.isInteger(meta.chartCount) || meta.chartCount !== successCount + data.failed.length) throw new TypeError('handDiff chart counts do not match scores and failed lists');
+  return { data, mirrorDetails: mirror, failedKeys: new Set(data.failed.map(([songId, chartKey]) => `${songId}|${chartKey}`)) };
+}
+
+// 점수 JSON은 주입한 fetch 또는 기본 Gist 원본에서 읽는다.
+export async function loadHandDiffScores(opts = {}) {
+  const fetchImpl = opts.fetch || globalThis.fetch;
+  if (typeof fetchImpl !== 'function') throw new TypeError('handDiff fetch must be a function');
+  const url = opts.url; if (typeof url !== 'string' || !url) throw new TypeError('handDiff score url is required');   // 출처는 레포 공급본 — gist 기본값을 두지 않는다
+  const response = await fetchImpl(url);
+  if (!response?.ok) throw new Error(`handDiff score resource HTTP ${response?.status ?? 'unknown'}`);
+  const data = typeof response.json === 'function' ? await response.json() : JSON.parse(await response.text());
+  validateHandDiffScores(data);
+  return data;
+}
+
+// 조합 ID에 FLIP과 물리 손별 MIRROR를 정해진 순서로 적용한다.
+export function transformHandDiffId(id, arrange, layer, mirrorDetails) {
+  if (!['p', 'f', 'd'].includes(layer)) throw new TypeError(`invalid handDiff layer: ${layer}`);
+  if (typeof id !== 'string' || id.length !== 4) throw new TypeError('handDiff combination ID must be four characters');
+  if (layer === 'p') return id;
+  let value = id;
+  const bits = Number.isInteger(arrange) ? arrange : 0;
+  if (bits & 1) value = value.slice(2, 4) + value.slice(0, 2);
+  if (layer === 'd' && (bits & 2)) value = mirrorDetails[value.slice(0, 2)] + value.slice(2, 4);
+  if (layer === 'd' && (bits & 4)) value = value.slice(0, 2) + mirrorDetails[value.slice(2, 4)];
+  return value;
+}
+
+// 배치 반영 후 calcUserWeakness가 만든 잔차와 H5 점수를 공용 계산한다.
+export function handDiffForEntries(entries, scoreData) {
+  if (!Array.isArray(entries)) return { calculated: false, reason: 'entries_missing' };
+  let validated;
+  try { validated = HANDDIFF_VALIDATED.get(scoreData) || validateHandDiffScores(scoreData); HANDDIFF_VALIDATED.set(scoreData, validated); }   // 자원 검증은 자료당 1회 — 유저마다 7MB 전체를 다시 훑지 않는다
+  catch { return { calculated: false, reason: 'score_resource_invalid' }; }
+  const charts = new Map();
+  for (const entry of entries) {
+    if (!entry || typeof entry.chartId !== 'string' || !entry.chartId.includes('|')) return { calculated: false, reason: 'entry_invalid' };
+    if (typeof entry.residual !== 'number' || !Number.isFinite(entry.residual)) return { calculated: false, reason: 'residual_invalid' };
+    const splitAt = entry.chartId.lastIndexOf('|');
+    const songId = entry.chartId.slice(0, splitAt), chartKey = entry.chartId.slice(splitAt + 1);
+    if (!songId || !HANDDIFF_CHART_KEYS.has(chartKey)) return { calculated: false, reason: 'chart_id_invalid' };
+    const chartId = `${songId}|${chartKey}`;
+    if (charts.has(chartId)) {
+      const previous = charts.get(chartId);
+      if (previous.residual === entry.residual && previous.arrange === (entry.arrange == null ? 0 : entry.arrange)) continue;
+      return { calculated: false, reason: 'duplicate_chart' };
+    }
+    if (validated.failedKeys.has(chartId)) {
+      charts.set(chartId, { residual: entry.residual, record: null, arrange: 0 });
+      continue;
+    }
+    const record = scoreData.scores[songId]?.[chartKey];
+    if (!record) return { calculated: false, reason: 'unregistered_chart' };
+    const arrange = entry.arrange == null ? 0 : entry.arrange;
+    if (!Number.isInteger(arrange) || arrange < 0 || arrange > 7) return { calculated: false, reason: 'arrange_invalid' };
+    charts.set(chartId, { residual: entry.residual, record, arrange });
+  }
+  if (!charts.size) return { calculated: false, reason: 'no_valid_residuals' };
+  const meanResidual = [...charts.values()].reduce((sum, chart) => sum + chart.residual, 0) / charts.size;
+  const axes = { p: new Map(), f: new Map(), d: new Map() };
+  for (const [chartId, chart] of charts) {
+    if (!chart.record) continue;
+    const add = (layer, id, score) => {
+      if (score < 40) return;
+      const transformedId = layer === 'p' ? 'p' : transformHandDiffId(id, chart.arrange, layer, validated.mirrorDetails);
+      const perChart = axes[layer].get(transformedId) || new Map();
+      if (!perChart.has(chartId)) perChart.set(chartId, score);
+      axes[layer].set(transformedId, perChart);
+    };
+    if (chart.record.p !== undefined) add('p', 'p', chart.record.p);
+    for (const [id, score] of Object.entries(chart.record.f || {})) add('f', id, score);
+    for (const [id, score] of Object.entries(chart.record.d || {})) add('d', id, score);
+  }
+  const handDiff = {};
+  for (const layer of ['p', 'f', 'd']) {
+    for (const [id, perChart] of axes[layer]) {
+      const n = perChart.size;
+      if (n < 10) continue;
+      let weighted = 0, weightSum = 0;
+      for (const [chartId, score] of perChart) {
+        const weight = score / 100;
+        weighted += charts.get(chartId).residual * weight;
+        weightSum += weight;
+      }
+      const value = { mean: weighted / weightSum - meanResidual, n };
+      if (layer === 'p') handDiff.p = value;
+      else (handDiff[layer] ||= {})[id] = value;
+    }
+  }
+  return { calculated: true, handDiff };
+}
+
 // clearStar 정책은 ohSorryWeb/user/components/helpers.js:16 recBaseStarOf 및
 // ohSorryRating/scripts/analyze/dp/poc-user-score-vs-clear-axis.js 와 동일 유지.
 function recBaseStar(user) {

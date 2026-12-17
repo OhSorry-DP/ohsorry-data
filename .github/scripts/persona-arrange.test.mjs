@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { attachArrange, chartsFromGridRows, personaFor, reachNpsFor, spPersonaFor } from './persona-lib.mjs';
+import { attachArrange, chartsFromGridRows, handDiffForEntries, HANDDIFF_MEASUREMENT_VERSION, loadHandDiffScores, personaFor, reachNpsFor, spPersonaFor, transformHandDiffId } from './persona-lib.mjs';
 
 function fixture() {
   const rows = Array.from({ length: 30 }, (_, i) => Object.freeze({
@@ -416,4 +416,90 @@ test('DP patternAxes 전달', () => {
   ]);
   assert.deepEqual(stored.patternAxes, axes);
   assert.equal(Object.hasOwn(makeResult(undefined), 'patternAxes'), false);
+});
+
+function handDiffMirror() {
+  const ids = Array.from({ length: 64 }, (_, i) => String(i + 1).padStart(2, '0'));
+  const map = Object.fromEntries(ids.map((id) => [id, id]));
+  for (const [a, b] of [['01', '02'], ['06', '07'], ['17', '22'], ['18', '21'], ['19', '20'], ['35', '36'], ['37', '38'], ['40', '41'], ['42', '43'], ['54', '55']]) {
+    map[a] = b;
+    map[b] = a;
+  }
+  return map;
+}
+
+function handDiffResource(scores = {}, failed = []) {
+  return {
+    _meta: {
+      scoreVersion: 'handdiff-score-v1', mirrorDetails: handDiffMirror(),
+      successCount: Object.values(scores).reduce((n, charts) => n + Object.keys(charts).length, 0),
+      failedCount: failed.length,
+      chartCount: Object.values(scores).reduce((n, charts) => n + Object.keys(charts).length, 0) + failed.length,
+    },
+    scores, failed,
+  };
+}
+
+test('H6a 점수 자원은 주입 fetch로 로드하고 64종 손 MIRROR를 검증한다', async () => {
+  assert.equal(HANDDIFF_MEASUREMENT_VERSION, 'handdiff-residual-v1');
+  const resource = handDiffResource({ song: { DP_NOR: { p: 40, f: { '0101': 40 }, d: { '0101': 40 } } } });
+  let requestedUrl;
+  const loaded = await loadHandDiffScores({ url: 'fixture', fetch: async (url) => {
+    requestedUrl = url;
+    return { ok: true, json: async () => resource };
+  } });
+  assert.equal(requestedUrl, 'fixture');
+  assert.equal(loaded, resource);
+  assert.equal(Object.keys(loaded._meta.mirrorDetails).length, 64);
+  assert.equal(loaded._meta.mirrorDetails['01'], '02');
+  await assert.rejects(loadHandDiffScores({ fetch: async () => ({ ok: true, json: async () => resource }) }), /url is required/);
+  await assert.rejects(loadHandDiffScores({ url: 'fixture', fetch: async () => ({ ok: true, json: async () => ({ ...resource, _meta: { ...resource._meta, mirrorDetails: { ...resource._meta.mirrorDetails, '01': '03' } } }) }) }), /mirrorDetails/);
+});
+
+test('H6a 조합 ID는 부모·계열·세부 층을 분리하고 FLIP 뒤 물리 손 MIRROR 및 앞자리 0을 보존한다', () => {
+  const mirror = handDiffMirror();
+  assert.equal(transformHandDiffId('0106', 1, 'p', mirror), '0106');
+  assert.equal(transformHandDiffId('0106', 1, 'f', mirror), '0601');
+  assert.equal(transformHandDiffId('0106', 3, 'd', mirror), '0701');
+  assert.equal(transformHandDiffId('0106', 5, 'd', mirror), '0602');
+  assert.equal(transformHandDiffId('0106', 7, 'd', mirror), '0702');
+  const familyIds = Array.from({ length: 16 }, (_, left) => Array.from({ length: 16 }, (_, right) => `${String(left + 1).padStart(2, '0')}${String(right + 1).padStart(2, '0')}`)).flat();
+  const detailIds = Array.from({ length: 64 }, (_, left) => Array.from({ length: 64 }, (_, right) => `${String(left + 1).padStart(2, '0')}${String(right + 1).padStart(2, '0')}`)).flat();
+  assert.equal(new Set(familyIds).size, 256);
+  assert.equal(new Set(detailIds).size, 4096);
+  assert.equal(familyIds[0], '0101');
+  assert.equal(detailIds[0], '0101');
+});
+
+test('H6a 40점과 n=10은 포함하고 39점과 n=9는 제외하며 실패 차트 잔차는 전체 평균에만 포함한다', () => {
+  const scores = {};
+  const entries = [];
+  for (let i = 0; i < 10; i += 1) {
+    const songId = `ok${i}`;
+    scores[songId] = { DP_NOR: { p: 40, f: { '0101': i === 9 ? 39 : 40 }, d: { '0101': 40 } } };
+    entries.push({ chartId: `${songId}|DP_NOR`, residual: 0, arrange: 0 });
+  }
+  scores.low = { DP_NOR: { p: 39, f: { '0101': 39 }, d: { '0101': 39 } } };
+  entries.push({ chartId: 'low|DP_NOR', residual: 0, arrange: 0 });
+  const resource = handDiffResource(scores, [['failed', 'DP_NOR']]);
+  entries.push({ chartId: 'failed|DP_NOR', residual: 10, arrange: 0 });
+  entries.push({ ...entries[0] });
+  const result = handDiffForEntries(entries, resource);
+  assert.deepEqual(result, { calculated: true, handDiff: { p: { mean: -10 / 12, n: 10 }, d: { '0101': { mean: -10 / 12, n: 10 } } } });
+
+  const nineScores = {}, nineEntries = [];
+  for (let i = 0; i < 9; i += 1) {
+    nineScores[`n${i}`] = { DP_NOR: { p: 40, f: { '0101': 40 }, d: { '0101': 40 } } };
+    nineEntries.push({ chartId: `n${i}|DP_NOR`, residual: 2, arrange: 0 });
+  }
+  assert.deepEqual(handDiffForEntries(nineEntries, handDiffResource(nineScores)), { calculated: true, handDiff: {} });
+});
+
+test('H6a 빈 적격 축과 계산 불가를 구분하고 미등록·실패 차트에 사유 코드를 반환한다', () => {
+  const resource = handDiffResource({ low: { DP_NOR: { p: 39 } } }, [['failed', 'DP_NOR']]);
+  assert.deepEqual(handDiffForEntries([{ chartId: 'low|DP_NOR', residual: 1 }], resource), { calculated: true, handDiff: {} });
+  assert.deepEqual(handDiffForEntries([{ chartId: 'failed|DP_NOR', residual: 1 }], resource), { calculated: true, handDiff: {} });
+  assert.deepEqual(handDiffForEntries([{ chartId: 'missing|DP_NOR', residual: 1 }], resource), { calculated: false, reason: 'unregistered_chart' });
+  assert.deepEqual(handDiffForEntries([], resource), { calculated: false, reason: 'no_valid_residuals' });
+  assert.deepEqual(handDiffForEntries([{ chartId: 'low|DP_NOR', residual: 1 }, { chartId: 'low|DP_NOR', residual: 2 }], resource), { calculated: false, reason: 'duplicate_chart' });
 });
