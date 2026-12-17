@@ -142,7 +142,7 @@ https://data.iidx.in/version.json
 - 편차 함수의 2축 하한을 변경한 변이는 동기화 검사·엔진 테스트가 실패했고, 로컬 공급의 배치 입력 제거 변이는 공급 테스트가 실패했다. 두 변이는 원복했다. data `e730ffd4c`는 운영 공급본 `persona-popmean.json`에 손별 4축과 `lay.spiralDev`만 추가했다(25줄 추가·기존 줄 변경 0).
 - 사용자 결정으로 「양손다른패턴」 이름을 「양손이 서로 다른 패턴」(ja 両手が異なるパターン, en Different patterns in each hand)으로 바꾸고 태그는 유지했다. Rating `2cbb43f`. 그룹 줄에는 「약한 조합: 왼손 X·오른손 Y · 강한 조합: …」 이름만 숫자 없이 표시한다. 후보는 문장 선택과 동일한 `handDiffFamilyCandidates` 코드를 사용하며, 약한 조합은 z<0 중 최소, 강한 조합은 z>0 중 최대다. 395명 중 약한 조합 286명·강한 조합 224명에게 표시됐고 handDiff 문장 변화는 0건이다. 약한 조합 기준을 z<0에서 z≤0으로 바꾼 변이는 테스트가 실패해 원복했다.
 - Rating 커밋: A `ec4e383`, S4 `3cbaca7`, S1 `2dde3c5`, S5 `4d2c9fb`, S3 `3d9a98d`, S7 `2cbb43f`, S6 `7e27489`. data 커밋: S2 `f3c7f03c0`, 공급본 `e730ffd4c`. 설계: `D:/work/scratchpad/persona-encourage/astra-10-out.md`, `D:/work/scratchpad/persona-encourage/astra-11-out.md`, 조사: `D:/work/scratchpad/persona-encourage/spiral-survey.md`.
-- 테스트: Rating persona·analyze/dp·check 87/87, data 583/583. B·C 배포 상태는 로컬 완료 · push·gist·R2·repersona 전이다. A의 게시·백필 완료와 구분한다.
+- 테스트: Rating persona·analyze/dp·check 87/87, data 583/583. B·C 배포 상태: 12-18 push·persona.js gist·R2 게시(공개본 바이트 일치)·repersona 전체 백필 완료(1차는 gist raw 캐시로 옛 엔진이 돌아 재실행, 재실행 PUT 550·무변화 5, 실패 1은 원본 없는 C394089343156). 운영 15116402 문서에서 손별 나선 줄·조합 표시 확인. A의 게시·백필 완료와 구분한다.
 
 ### 2026-12-18 — 양손이 서로 다른 패턴 운영 연결
 
