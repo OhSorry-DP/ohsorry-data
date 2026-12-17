@@ -138,14 +138,17 @@ export function handDiffForEntries(entries, scoreData) {
   if (!charts.size) return { calculated: false, reason: 'no_valid_residuals' };
   const meanResidual = [...charts.values()].reduce((sum, chart) => sum + chart.residual, 0) / charts.size;
   const axes = { p: new Map(), f: new Map(), d: new Map() };
-  for (const [chartId, chart] of charts) {
+  for (const chart of charts.values()) {
     if (!chart.record) continue;
     const add = (layer, id, score) => {
       if (score < 40) return;
       const transformedId = layer === 'p' ? 'p' : transformHandDiffId(id, chart.arrange, layer, validated.mirrorDetails);
-      const perChart = axes[layer].get(transformedId) || new Map();
-      if (!perChart.has(chartId)) perChart.set(chartId, score);
-      axes[layer].set(transformedId, perChart);
+      const aggregate = axes[layer].get(transformedId) || { weighted: 0, weightSum: 0, n: 0 };
+      const weight = score / 100;
+      aggregate.weighted += weight * chart.residual;
+      aggregate.weightSum += weight;
+      aggregate.n += 1;
+      axes[layer].set(transformedId, aggregate);
     };
     if (chart.record.p !== undefined) add('p', 'p', chart.record.p);
     for (const [id, score] of Object.entries(chart.record.f || {})) add('f', id, score);
@@ -153,16 +156,9 @@ export function handDiffForEntries(entries, scoreData) {
   }
   const handDiff = {};
   for (const layer of ['p', 'f', 'd']) {
-    for (const [id, perChart] of axes[layer]) {
-      const n = perChart.size;
-      if (n < 10) continue;
-      let weighted = 0, weightSum = 0;
-      for (const [chartId, score] of perChart) {
-        const weight = score / 100;
-        weighted += charts.get(chartId).residual * weight;
-        weightSum += weight;
-      }
-      const value = { mean: weighted / weightSum - meanResidual, n };
+    for (const [id, aggregate] of axes[layer]) {
+      if (aggregate.n < 10) continue;
+      const value = { mean: aggregate.weighted / aggregate.weightSum - meanResidual, n: aggregate.n };
       if (layer === 'p') handDiff.p = value;
       else (handDiff[layer] ||= {})[id] = value;
     }

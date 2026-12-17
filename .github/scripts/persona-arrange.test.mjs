@@ -571,6 +571,19 @@ test('H6a 조합 ID는 부모·계열·세부 층을 분리하고 FLIP 뒤 물�
   assert.equal(detailIds[0], '0101');
 });
 
+test('H6a 각 배치의 FLIP·손별 MIRROR 조합은 ID 순열이다', () => {
+  const mirror = handDiffMirror();
+  const smallIds = Array.from({ length: 16 }, (_, i) => String(i + 1).padStart(2, '0'));
+  const allIds = Array.from({ length: 64 }, (_, i) => String(i + 1).padStart(2, '0'));
+  for (let arrange = 0; arrange < 8; arrange += 1) {
+    for (const [layer, ids] of [['f', smallIds], ['d', allIds]]) {
+      const originals = ids.flatMap((left) => ids.map((right) => left + right));
+      const transformed = originals.map((id) => transformHandDiffId(id, arrange, layer, mirror));
+      assert.equal(new Set(transformed).size, originals.length, `arrange=${arrange}, layer=${layer}`);
+    }
+  }
+});
+
 test('H6a 40점과 n=10은 포함하고 39점과 n=9는 제외하며 실패 차트 잔차는 전체 평균에만 포함한다', () => {
   const scores = {};
   const entries = [];
