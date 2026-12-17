@@ -997,6 +997,10 @@ export function personaFor(allCharts, R, userRow = null) {
     { key: 'DENIM', label: '데님', of: (sc) => Math.max(sc.DENIM_L || 0, sc.DENIM_R || 0) },
     { key: 'CN_MULTI', label: '다중차지', of: (sc) => Math.max(sc.CN_MULTI_L || 0, sc.CN_MULTI_R || 0) },
     { key: 'CN_OFFSET', label: '시간차차지', of: (sc) => Math.max(sc.CN_OFFSET_L || 0, sc.CN_OFFSET_R || 0) },
+    { key: 'SPIRAL_UP_L', label: '왼손 밖→안 나선계단', of: (sc) => sc.SPIRAL_UP_L },
+    { key: 'SPIRAL_DN_L', label: '왼손 안→밖 나선계단', of: (sc) => sc.SPIRAL_DN_L },
+    { key: 'SPIRAL_DN_R', label: '오른손 밖→안 나선계단', of: (sc) => sc.SPIRAL_DN_R },
+    { key: 'SPIRAL_UP_R', label: '오른손 안→밖 나선계단', of: (sc) => sc.SPIRAL_UP_R },
   ];
   let layoutProfile = null;
   if (overallResid != null) {

@@ -26,8 +26,27 @@ function resources(vec = { NOTES: 0.25, __entries: [] }) {
       calcUserWeakness: (input) => { calls.weakness.push(input); return vec; },
       arrangeFeatureScores: (sc, arrange) => {
         calls.arrange.push({ sc, arrange });
-        return { ...sc, HANDS_LHAND: sc.HANDS_RHAND, HANDS_RHAND: sc.HANDS_LHAND,
-          SPIRAL_UP_L: sc.SPIRAL_DN_L, SPIRAL_DN_L: sc.SPIRAL_UP_L };
+        const result = { ...sc };
+        const flip = arrange === 'FLIP' || (arrange & 1) !== 0;
+        const mirrorL = arrange === 'MIRROR' || (arrange & 2) !== 0;
+        const mirrorR = (arrange & 4) !== 0;
+        if (flip) {
+          for (const key of Object.keys(sc)) {
+            if (key.endsWith('_L')) result[`${key.slice(0, -2)}_L`] = sc[`${key.slice(0, -2)}_R`];
+            else if (key.endsWith('_R')) result[`${key.slice(0, -2)}_R`] = sc[`${key.slice(0, -2)}_L`];
+          }
+        }
+        result.HANDS_LHAND = sc.HANDS_RHAND;
+        result.HANDS_RHAND = sc.HANDS_LHAND;
+        for (const hand of [...(mirrorL ? ['_L'] : []), ...(mirrorR ? ['_R'] : [])]) {
+          const up = `SPIRAL_UP${hand}`, down = `SPIRAL_DN${hand}`;
+          [result[up], result[down]] = [result[down], result[up]];
+        }
+        if (arrange === 'RANDOM_L' || arrange === 'RANDOM_R') {
+          const suffix = arrange === 'RANDOM_L' ? '_L' : '_R';
+          for (const key of Object.keys(result)) if (key.endsWith(suffix)) result[key] = null;
+        }
+        return result;
       },
     },
     personaLib: {
@@ -448,6 +467,7 @@ test('DP 신규 persona 축의 배치와 16칸', () => {
       DENIM_L: 50 + i, DENIM_R: 80 - i,
       CN_MULTI_L: 50 + i, CN_MULTI_R: 80 - i,
       CN_OFFSET_L: 50 + i, CN_OFFSET_R: 80 - i,
+      SPIRAL_UP_L: 50 + i, SPIRAL_UP_R: 70 + i, SPIRAL_DN_L: 60 + i, SPIRAL_DN_R: 80 + i,
       HANDS_LHAND: 80,
     } };
     const result = personaFor(chartsFromGridRows(arrangedRows, meta), R);
@@ -480,14 +500,20 @@ test('DP 신규 persona 축의 배치와 16칸', () => {
   const overallResid = rows.reduce((sum, _row, i) => sum + i / 10, 0) / rows.length;
   assert.ok(Math.abs(normal.layout.DELAY.mean - (weightedMean - overallResid)) < 1e-12);
   assert.equal(flip.layout.DELAY.mean, normal.layout.DELAY.mean);
-  const newAxes = new Set([
+  const existingAxes = new Set([
     'HSTAIR_ONEHAND_L', 'HSTAIR_ONEHAND_R', 'DELAY', 'ZURE', 'GACHI', 'DOUBLE_TRILL', 'DENIM', 'CN_MULTI', 'CN_OFFSET',
   ]);
-  assert.deepEqual(allAxes.profileLayout.filter(({ key }) => newAxes.has(key)).map(({ key, label }) => [key, label]), [
+  assert.deepEqual(allAxes.profileLayout.filter(({ key }) => existingAxes.has(key)).map(({ key, label }) => [key, label]), [
     ['HSTAIR_ONEHAND_L', '왼손 한손계단'], ['HSTAIR_ONEHAND_R', '오른손 한손계단'],
     ['DELAY', '딜레이'], ['ZURE', '즈레'], ['GACHI', '가치오시'], ['DOUBLE_TRILL', '이중트릴'],
     ['DENIM', '데님'], ['CN_MULTI', '다중차지'], ['CN_OFFSET', '시간차차지'],
   ]);
+  const spiralAxes = new Set(['SPIRAL_UP_L', 'SPIRAL_DN_L', 'SPIRAL_DN_R', 'SPIRAL_UP_R']);
+  assert.deepEqual(allAxes.profileLayout.filter(({ key }) => spiralAxes.has(key)).map(({ key }) => key), [
+    'SPIRAL_UP_L', 'SPIRAL_DN_L', 'SPIRAL_DN_R', 'SPIRAL_UP_R',
+  ]);
+  assert.equal(existingAxes.size, 9);
+  assert.equal(spiralAxes.size, 4);
   assert.equal(normal.result.layoutProfile.length, 16);
   assert.deepEqual(normal.result.layoutProfile.map(({ key }) => key), [
     'HSTAIR_ONEHAND', 'HSTAIR_SYNC', 'HSTAIR_SYM', 'HSTAIR_ASYM', 'SPIRAL_UP', 'SPIRAL_DN',
@@ -676,4 +702,106 @@ test('H6a3 엔트리 단위 잔차 누적과 고유 차트 수를 계산한다',
   const expectedMean = (5 * (0.5 * 0 + 0.5 * 2) + 5 * (0.5 * 0)) / (5 * 1 + 5 * 0.5) - 25 / 18;
   assert.equal(unequalResult.handDiff.p.n, 10);
   assert.ok(Math.abs(unequalResult.handDiff.p.mean - expectedMean) < 1e-12);
+});
+
+test('DP 나선계단 네 축의 실제 배치와 공개 경계', () => {
+  const { rows, meta } = fixture();
+  const run = (arrange) => {
+    const arrangedRows = attachArrange(rows, rows.map((r) => ({
+      song_id: r.song_id, diff: r.diff, play_style: 1, arrange,
+    })));
+    const entries = arrange === -1 ? [] : rows.map((r, i) => ({
+      chartId: `${r.textage_song_id}|DP_ANO`, residual: i / 10, arrange,
+    }));
+    const { R, calls } = resources({ NOTES: 0.25, __entries: entries });
+    for (const [i, r] of rows.entries()) R.featScores[r.textage_song_id] = { DP_ANO: {
+      SPIRAL_UP_L: 50 + i, SPIRAL_DN_L: 60 + i, SPIRAL_UP_R: 70 + i, SPIRAL_DN_R: 80 + i,
+      HSTAIR_ONEHAND: 50, HSTAIR_SYNC: 50, HSTAIR_SYM: 50, HSTAIR_ASYM: 50,
+      SPIRAL_UP: 45 + i, SPIRAL_DN: 55 + i,
+      DELAY_L: 50, DELAY_R: 0, ZURE_L: 50, ZURE_R: 0, GACHI_L: 50, GACHI_R: 0,
+      DOUBLE_TRILL_L: 50, DOUBLE_TRILL_R: 0, DENIM_L: 50, DENIM_R: 0,
+      CN_MULTI_L: 50, CN_MULTI_R: 0, CN_OFFSET_L: 50, CN_OFFSET_R: 0,
+    } };
+    const result = personaFor(chartsFromGridRows(arrangedRows, meta), R);
+    return { result, internal: calls.profiles[0].layoutProfile, calls };
+  };
+  const normal = run(0), mirrorLeft = run(2), flip = run(1), flipMirrorRight = run(5), random = run(-1);
+  const cases = [
+    [normal, { SPIRAL_UP_L: 50, SPIRAL_DN_L: 60, SPIRAL_UP_R: 70, SPIRAL_DN_R: 80 }],
+    [mirrorLeft, { SPIRAL_UP_L: 60, SPIRAL_DN_L: 50, SPIRAL_UP_R: 70, SPIRAL_DN_R: 80 }],
+    [flip, { SPIRAL_UP_L: 70, SPIRAL_DN_L: 80, SPIRAL_UP_R: 50, SPIRAL_DN_R: 60 }],
+    [flipMirrorRight, { SPIRAL_UP_L: 70, SPIRAL_DN_L: 80, SPIRAL_UP_R: 60, SPIRAL_DN_R: 50 }],
+  ];
+  for (const [result, expectedScores] of cases) {
+    for (const [key, base] of Object.entries(expectedScores)) {
+      const axis = result.internal.find((item) => item.key === key);
+      assert.equal(axis.n, 30);
+      const weights = rows.map((_r, i) => (base + i) / 100);
+      const weighted = rows.reduce((sum, _r, i) => sum + (i / 10) * weights[i], 0)
+        / weights.reduce((sum, weight) => sum + weight, 0);
+      const overall = rows.reduce((sum, _r, i) => sum + i / 10, 0) / rows.length;
+      assert.ok(Math.abs(axis.mean - (weighted - overall)) < 1e-12);
+    }
+  }
+  assert.deepEqual(normal.internal.slice(-4).map(({ key, label }) => [key, label]), [
+    ['SPIRAL_UP_L', '왼손 밖→안 나선계단'], ['SPIRAL_DN_L', '왼손 안→밖 나선계단'],
+    ['SPIRAL_DN_R', '오른손 밖→안 나선계단'], ['SPIRAL_UP_R', '오른손 안→밖 나선계단'],
+  ]);
+  assert.deepEqual(normal.internal.slice(0, 6).map(({ key }) => key), [
+    'HSTAIR_ONEHAND', 'HSTAIR_SYNC', 'HSTAIR_SYM', 'HSTAIR_ASYM', 'SPIRAL_UP', 'SPIRAL_DN',
+  ]);
+  assert.equal(normal.internal.find(({ key }) => key === 'SPIRAL_UP').n, 30);
+  assert.equal(normal.internal.find(({ key }) => key === 'SPIRAL_DN').n, 30);
+  for (const result of [mirrorLeft, flip, flipMirrorRight]) {
+    for (const key of ['SPIRAL_UP', 'SPIRAL_DN']) {
+      assert.deepEqual(result.internal.find((axis) => axis.key === key),
+        normal.internal.find((axis) => axis.key === key));
+    }
+  }
+  assert.equal(random.internal, null);
+  assert.deepEqual(random.calls.weakness[0].allCharts.map(({ arrange }) => arrange), Array(30).fill(-1));
+  assert.equal(normal.result.layoutProfile.length, 16);
+  assert.equal(Object.hasOwn(normal.result, 'spiralAxes'), false);
+  assert.deepEqual(Object.keys(normal.result), [
+    'head', 'oneLiner', 'prose', 'report', 'tags', 'rel', 'nCharts', '_v', 'i18n', 'layoutProfile',
+  ]);
+  const exposed = resources();
+  exposed.R.personaLib.richReportOf = (_profile, lang = 'ko') => ({
+    head: lang, report: '', persona: { oneLiner: '', prose: '', tags: [], patternAxes: {
+      DELAY: null, ZURE: null, GACHI: null, DOUBLE_TRILL: null, DENIM: null, CN_MULTI: null, CN_OFFSET: null,
+    } },
+  });
+  const r2 = personaFor(chartsFromGridRows(rows, meta), exposed.R);
+  assert.deepEqual(Object.keys(r2.patternAxes), [
+    'DELAY', 'ZURE', 'GACHI', 'DOUBLE_TRILL', 'DENIM', 'CN_MULTI', 'CN_OFFSET',
+  ]);
+  assert.equal(r2.layoutProfile.some(({ key }) => key === 'SPIRAL_UP_L' || key === 'SPIRAL_DN_L'
+    || key === 'SPIRAL_DN_R' || key === 'SPIRAL_UP_R'), false);
+});
+
+test('DP 나선계단 네 축의 점수 및 표본 경계', () => {
+  const { rows, meta } = fixture();
+  const makeProfile = (scoreAt) => {
+    const entries = rows.map((r, i) => ({ chartId: `${r.textage_song_id}|DP_ANO`, residual: i / 10 }));
+    const { R, calls } = resources({ NOTES: 0.25, __entries: entries });
+    for (const [i, r] of rows.entries()) R.featScores[r.textage_song_id] = { DP_ANO: scoreAt(i) };
+    personaFor(chartsFromGridRows(rows, meta), R);
+    return calls.profiles[0].layoutProfile;
+  };
+  const labels = {
+    SPIRAL_UP_L: '왼손 밖→안 나선계단', SPIRAL_DN_L: '왼손 안→밖 나선계단',
+    SPIRAL_DN_R: '오른손 밖→안 나선계단', SPIRAL_UP_R: '오른손 안→밖 나선계단',
+  };
+  for (const key of Object.keys(labels)) {
+    assert.equal(makeProfile(() => ({ [key]: 39 }))?.some((axis) => axis.key === key) ?? false, false);
+    assert.equal(makeProfile((i) => ({ [key]: i < 9 ? 40 : 0 }))?.some((axis) => axis.key === key) ?? false, false);
+    const ready = makeProfile((i) => ({ [key]: i < 10 ? 40 + i * 4 : 0 }))
+      .find((axis) => axis.key === key);
+    assert.deepEqual([ready.label, ready.n], [labels[key], 10]);
+    const selected = rows.slice(0, 10);
+    const weighted = selected.reduce((sum, _r, i) => sum + (i / 10) * ((40 + i * 4) / 100), 0)
+      / selected.reduce((sum, _r, i) => sum + (40 + i * 4) / 100, 0);
+    const overall = rows.reduce((sum, _r, i) => sum + i / 10, 0) / rows.length;
+    assert.ok(Math.abs(ready.mean - (weighted - overall)) < 1e-12);
+  }
 });
