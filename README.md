@@ -131,6 +131,19 @@ https://data.iidx.in/version.json
 
 ## 변경 이력
 
+### 2026-12-18 — 양손독립 미표시·나선계단 손별 분리·양손 조합 표시
+
+- 사용자 결정으로 `HANDS_INDEP` 「양손이 같이 바쁜 패턴」을 양손협응 줄 세부와 「세부적으로」 후보에서만 제외했다. `decode-textage-pattern.js`의 `calcHandRoleDebug`가 마디 단위로 양손 각각 2노트 이상을 「양손 활성」으로 보는 거친 기준이다. 계산·그룹 평균·인구 통계와 SP는 유지했다. 395명×3언어 대조에서 해당 문구는 930건에서 0건으로 줄고 다른 섹션·태그 변화는 0건이었다. Rating `ec4e383`. 게시·백필 완료: 게시 직후 1차 백필은 gist raw 캐시로 구 엔진이 돌아 재실행했고, CAS 재실행을 포함해 PUT 548·무변화 5다.
+- 나선계단의 기존 「오른쪽/왼쪽으로 엇갈려 가는 계단」은 양손 max 합산 2축이었다. 그룹 값·강약·태그는 합산 2축을 유지하고 그룹 줄 세부와 「세부적으로」 문장만 손별 4축으로 분리했다. 순서는 왼손 밖→안·왼손 안→밖·오른손 밖→안·오른손 안→밖이다. ja는 左手 外→内螺旋階段·左手 内→外螺旋階段·右手 外→内螺旋階段·右手 内→外螺旋階段, en은 Left Inward Spiral Stairs·Left Outward Spiral Stairs·Right Inward Spiral Stairs·Right Outward Spiral Stairs다. 「엇갈려」 문구를 제거하고 handDiff 세부 06/07 라벨도 손별 밖→안/안→밖으로 바꿨다.
+- 방향 대응은 왼손 SPIRAL_UP=밖→안·DN=안→밖, 오른손 UP=안→밖·DN=밖→안으로 계단과 같다. 디코더·점수 파일·calcWeakness·공개 layoutProfile 16칸·코치·Web은 변경하지 않았다. 4축은 내부 profile에만 존재하며 공개되지 않는다.
+- 손별 4축 z의 평균 대비 편차를 전용 분포 `lay.spiralDev`로 표준화한다. 유효 축이 2개 미만이면 세부를 생략하고 합산 세부로 복귀하지 않는다. 생성기와 엔진은 같은 `spiralDetailDeviations` 함수 본문을 사용하며 동기화 검사가 일치를 확인한다.
+- 395명 실측에서 위 순서 4축의 인구 n은 308·307·309·306, μ는 7.41·7.26·7.16·7.22, σ는 8.79·8.01·8.50·8.44다. `lay.spiralDev` σ는 0.144(n 1229)다. 유효 축 수 0/1/2/3/4는 85/1/2/3/304명, 세부 표시는 309명이다. 나선 「세부적으로」 문장은 63명이며 왼손 안→밖 25·오른손 밖→안 15·오른손 안→밖 12·왼손 밖→안 11이다.
+- 게시 엔진 `ec4e383` 대비 배치 섹션 외 변화 0, 태그 변화 0, 나선·양손 줄과 「세부적으로」 절·그룹 이름 외 변화 0이었다. `undefined`·「엇갈려」는 0건이다. 운영 경로 persona-lib `personaFor` 대조 54명(배치 보유 14명 포함)의 나선계단 줄이 54/54 일치했다.
+- 편차 함수의 2축 하한을 변경한 변이는 동기화 검사·엔진 테스트가 실패했고, 로컬 공급의 배치 입력 제거 변이는 공급 테스트가 실패했다. 두 변이는 원복했다. data `e730ffd4c`는 운영 공급본 `persona-popmean.json`에 손별 4축과 `lay.spiralDev`만 추가했다(25줄 추가·기존 줄 변경 0).
+- 사용자 결정으로 「양손다른패턴」 이름을 「양손이 서로 다른 패턴」(ja 両手が異なるパターン, en Different patterns in each hand)으로 바꾸고 태그는 유지했다. Rating `2cbb43f`. 그룹 줄에는 「약한 조합: 왼손 X·오른손 Y · 강한 조합: …」 이름만 숫자 없이 표시한다. 후보는 문장 선택과 동일한 `handDiffFamilyCandidates` 코드를 사용하며, 약한 조합은 z<0 중 최소, 강한 조합은 z>0 중 최대다. 395명 중 약한 조합 286명·강한 조합 224명에게 표시됐고 handDiff 문장 변화는 0건이다. 약한 조합 기준을 z<0에서 z≤0으로 바꾼 변이는 테스트가 실패해 원복했다.
+- Rating 커밋: A `ec4e383`, S4 `3cbaca7`, S1 `2dde3c5`, S5 `4d2c9fb`, S3 `3d9a98d`, S7 `2cbb43f`, S6 `7e27489`. data 커밋: S2 `f3c7f03c0`, 공급본 `e730ffd4c`. 설계: `D:/work/scratchpad/persona-encourage/astra-10-out.md`, `D:/work/scratchpad/persona-encourage/astra-11-out.md`, 조사: `D:/work/scratchpad/persona-encourage/spiral-survey.md`.
+- 테스트: Rating persona·analyze/dp·check 87/87, data 583/583. B·C 배포 상태는 로컬 완료 · push·gist·R2·repersona 전이다. A의 게시·백필 완료와 구분한다.
+
 ### 2026-12-18 — 양손이 서로 다른 패턴 운영 연결
 
 - H6 운영 연결은 점수 공급본 `persona-handdiff-scores.json`으로 유저별 `handDiff`를 계산한다. 계산 실패는 해당 유저만 미계산으로 처리한다. `HANDS_DIFFERENT`는 양손이 서로 다른 패턴을 동시에 칠 때의 잔차로, 부모 1개·계열 16×16·세부 64×64를 손별로 따로 측정하고 FLIP·MIRROR를 반영한다. 한 손이라도 RANDOM이면 해당 차트를 제외한다.
