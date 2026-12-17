@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { attachArrange, chartsFromGridRows, handDiffForEntries, HANDDIFF_MEASUREMENT_VERSION, loadHandDiffScores, personaFor, reachNpsFor, spPersonaFor, transformHandDiffId } from './persona-lib.mjs';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { attachArrange, chartsFromGridRows, handDiffForEntries, HANDDIFF_MEASUREMENT_VERSION, loadHandDiffScores, loadPersonaResources, personaFor, reachNpsFor, spPersonaFor, transformHandDiffId } from './persona-lib.mjs';
 
 function fixture() {
   const rows = Array.from({ length: 30 }, (_, i) => Object.freeze({
@@ -127,6 +130,103 @@ test('layoutProfile은 entry.arrange로 변환된 손·나선 피처와 잔차 �
   assert.ok(calls.arrange.length > 0);
   assert.ok(calls.arrange.every((c) => c.arrange === 2));
   assert.equal(JSON.stringify(R.featScores), before);
+});
+
+function handDiffFixture(rows) {
+  const mirrorDetails = Object.fromEntries(Array.from({ length: 64 }, (_, i) => {
+    const id = String(i + 1).padStart(2, '0');
+    return [id, id];
+  }));
+  const scores = Object.fromEntries(rows.map((row, i) => [row.textage_song_id, { DP_ANO: {
+    p: 80, f: { '0101': 80 }, d: { '0101': 90 },
+  } }]));
+  return { _meta: { scoreVersion: 'handdiff-score-v1', mirrorDetails,
+    successCount: rows.length, failedCount: 0, chartCount: rows.length }, scores, failed: [] };
+}
+
+function injectedResourceFetch() {
+  const moduleBodies = {
+    'calcWeakness.js': 'module.exports = { FEATS: [], calcUserWeakness: () => ({ __entries: [] }) };',
+    'persona.js': 'module.exports = { richReportOf: profile => ({ head: "ok", report: "ok", persona: { oneLiner: "ok", prose: "ok", tags: [] } }) };',
+    'normTitle.js': 'exports.norm = value => value;',
+    'reachNps.js': 'module.exports = {};',
+  };
+  const jsonBodies = {
+    'textage-meta.json': { songs: {} }, 'ohSorryRating.json': { ratings: {}, rateStar: {}, spRateStar: {} },
+    'zasa-data.json': { charts: [] }, 'patterns-dp-0810.json': {}, 'patterns-dp-1112.json': {},
+    'patterns-dp-rest.json': {}, 'feature-scores-slim.json': { scores: {} },
+    'sp-feature-scores-slim.json': { scores: {} }, 'sp-arrange.json': {}, 'sp-rate-reference.json': {},
+  };
+  return async (url) => {
+    const name = new URL(url).pathname.split('/').at(-1);
+    const body = moduleBodies[name] ?? (jsonBodies[name] === undefined ? '{}' : JSON.stringify(jsonBodies[name]));
+    return { ok: true, status: 200, text: async () => body, json: async () => JSON.parse(body) };
+  };
+}
+
+test('운영 점수 자원은 한 번 파싱해 공유하고 잔차는 richReportOf 전에 한 번 연결한다', async () => {
+  const { rows, meta } = fixture();
+  const scores = handDiffFixture(rows);
+  const scoreText = JSON.stringify(scores);
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'h6d-test-'));
+  const scorePath = path.join(tempDir, 'persona-handdiff-scores.json');
+  fs.writeFileSync(scorePath, scoreText);
+  const originalParse = JSON.parse;
+  let scoreParses = 0;
+  JSON.parse = function (value, ...args) {
+    if (value === scoreText) scoreParses += 1;
+    return originalParse.call(this, value, ...args);
+  };
+  try {
+    const R = await loadPersonaResources({ fetch: injectedResourceFetch(), handDiffPath: scorePath });
+    let weaknessCalls = 0;
+    const reportProfiles = [];
+    let currentEntries = rows.map((row, i) => ({ chartId: `${row.textage_song_id}|DP_ANO`, residual: i / rows.length }));
+    R.weaknessLib.FEATS = ['NOTES'];
+    R.weaknessLib.calcUserWeakness = () => { weaknessCalls += 1; return { NOTES: 0.25, __entries: currentEntries }; };
+    const richReportOf = R.personaLib.richReportOf;
+    R.personaLib.richReportOf = (profile, lang) => {
+      reportProfiles.push(profile);
+      return richReportOf(profile, lang);
+    };
+    const first = personaFor(chartsFromGridRows(rows, meta), R);
+    currentEntries = rows.map((row, i) => ({ chartId: `${row.textage_song_id}|DP_ANO`, residual: i / rows.length }));
+    currentEntries[0] = { ...currentEntries[0], chartId: 'unregistered|DP_ANO' };
+    const second = personaFor(chartsFromGridRows(rows, meta), R);
+    assert.equal(scoreParses, 1);
+    assert.equal(weaknessCalls, 2);
+    assert.equal(reportProfiles.length, 6);
+    assert.equal(reportProfiles[0], reportProfiles[1]);
+    assert.equal(reportProfiles[0], reportProfiles[2]);
+    assert.equal(reportProfiles[3], reportProfiles[4]);
+    assert.equal(reportProfiles[3], reportProfiles[5]);
+    assert.ok(reportProfiles.slice(0, 3).every(profile => profile.handDiff.calculated === true));
+    assert.ok(reportProfiles.slice(3).every(profile => profile.handDiff.reason === 'unregistered_chart'));
+    assert.ok(reportProfiles.every(profile => profile.feats.NOTES === 0.25));
+    assert.ok(first.layoutProfile.length <= 16);
+    assert.ok(second.layoutProfile.length <= 16);
+    assert.equal(first.head, 'ok');
+    assert.equal(second.head, 'ok');
+    assert.equal(R.handDiffMeasurementVersion, HANDDIFF_MEASUREMENT_VERSION);
+    assert.equal(R.handDiffStats.calculated, 1);
+    assert.equal(R.handDiffStats.notCalculated, 1);
+    assert.deepEqual(R.handDiffStats.reasons, { unregistered_chart: 1 });
+  } finally {
+    JSON.parse = originalParse;
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('점수 자원 누락은 기존 persona 출력을 유지하고 유저별 미계산 사유를 센다', async () => {
+  const { rows, meta } = fixture();
+  const R = await loadPersonaResources({ fetch: injectedResourceFetch(), handDiffPath: path.join(os.tmpdir(), 'h6d-no-such-scores.json') });
+  R.weaknessLib.FEATS = ['NOTES'];
+  R.weaknessLib.calcUserWeakness = () => ({ NOTES: 0.25, __entries: [] });
+  const result = personaFor(chartsFromGridRows(rows, meta), R);
+  assert.deepEqual([result.head, result.oneLiner, result.prose, result.report, result.tags], ['ok', 'ok', 'ok', 'ok', []]);
+  assert.equal(R.handDiffStats.calculated, 0);
+  assert.equal(R.handDiffStats.notCalculated, 1);
+  assert.deepEqual(R.handDiffStats.reasons, { score_resource_missing: 1 });
 });
 
 test('랜덤 제외는 weakness의 entries에 맡기고 nCharts·MAX- 통계는 전체 차트를 센다', () => {

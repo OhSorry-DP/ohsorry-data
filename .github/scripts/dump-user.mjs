@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { calculateOfficialScores } from './official-score.mjs';
 import { historyInputs } from './persona-lib.mjs';
 import { pathToFileURL, fileURLToPath } from 'node:url';
-import { loadPersonaResources, attachArrange, chartsFromGridRows, personaFor, spChartsFromGridRows, spPersonaFor, reachNpsFor, spReachNpsFor } from './persona-lib.mjs';
+import { loadPersonaResources, attachArrange, chartsFromGridRows, personaFor, spChartsFromGridRows, spPersonaFor, reachNpsFor, spReachNpsFor, logHandDiffSummary } from './persona-lib.mjs';
 import { getText } from './r2-client.mjs';
 import { s3R2Client, conditionalR2Client } from './r2-client.mjs';
 import { histGuardEnabled, publishHistWithLease, acquireHistLease, assertHistLease, releaseHistLease, mergeHistUser, mergeHistPending, mergeSlowUser, publishBest, isEdgeSkeletonUser } from './dump-fast-publish.mjs';
@@ -256,6 +256,7 @@ export async function dumpUser(id, personaRes, opts = {}) {
   const result = assembleUserDump({ timestamp: new Date().toISOString(), userRows: user, radars, osPattern,
     persona, spPersona, reachNps, spReachNps, dpRows: dp, sp, cumulative, dpRecent, spRecent });
   if (histGuardEnabled(process.env)) result.histRevision = bytesHash(prepared.histBytes);
+  if (opts.logHandDiff !== false) logHandDiffSummary(personaRes);
   return result;
 }
 
@@ -616,7 +617,7 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
   logTiming('loadPersonaResources', resourcesStarted);
   for (const id of ids) {
     if (!/^[A-Za-z0-9]+$/.test(id)) { console.error('잘못된 iidx_id 형식:', id); process.exit(1); }
-    const data = await dumpUser(id, personaRes, { deferPersona: true });
+    const data = await dumpUser(id, personaRes, { deferPersona: true, logHandDiff: false });
     if (!data.user) { console.error('유저 없음(삭제됨?):', id); continue; }
     fs.writeFileSync(`user/${id}.json`, JSON.stringify(data));
     const h = await updateHistFile(id, `hist/${id}.json`);
@@ -625,5 +626,6 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
     console.log('덤프:', id, '| dp', data.dp.length, 'sp', data.sp.length, '| persona', data.persona ? 'OK' : '없음', '| spPersona', data.spPersona ? 'OK' : '없음',
       '| hist', h.rows + '행', h.rebuilt ? '(재생성)' : '(변경없음)');
   }
+  logHandDiffSummary(personaRes);
   logTiming('mainTotal', cliStarted);
 }

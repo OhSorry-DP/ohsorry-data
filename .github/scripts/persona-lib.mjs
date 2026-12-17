@@ -10,12 +10,12 @@ import { gridFromHistory } from './score-history.mjs';
 
 const GIST_RAW = 'https://gist.githubusercontent.com/OhSorry-DP/c3da608194c44f431abd2f1a7a4a9f5e/raw';
 
-async function fetchText(url) {
-  const r = await fetch(url);
+async function fetchText(url, fetchImpl = globalThis.fetch) {
+  const r = await fetchImpl(url);
   if (!r.ok) throw new Error(url + ' HTTP ' + r.status);
   return r.text();
 }
-const fetchJson = async (url) => JSON.parse(await fetchText(url));
+const fetchJson = async (url, fetchImpl = globalThis.fetch) => JSON.parse(await fetchText(url, fetchImpl));
 
 export const DIFF_INT_TO_STR = { 0: 'BEGINNER', 1: 'NORMAL', 2: 'HYPER', 3: 'ANOTHER', 4: 'LEGGENDARIA' };
 const DIFF_TO_TEXTAGE = { BEGINNER: 'DB', NORMAL: 'DN', HYPER: 'DH', ANOTHER: 'DA', LEGGENDARIA: 'DX' };
@@ -189,11 +189,28 @@ const TIERS = ['저속', '중속', '고속', '초고속'];
 // gist 에서 해석엔진 모듈(UMD/CommonJS)·데이터 일괄 로드. Actions 1회 실행당 1번만 호출.
 export async function loadPersonaResources(opts = {}) {
   const official = opts?.official === true;
+  const fetchImpl = opts.fetch || globalThis.fetch;
+  const getText = (url) => fetchText(url, fetchImpl);
+  const getJson = (url) => fetchJson(url, fetchImpl);
+  let handDiffResource;
+  if (opts.handDiff === false) handDiffResource = { ok: false, reason: 'score_resource_disabled' };
+  else {
+    try {
+      const scorePath = opts.handDiffPath || path.resolve('persona-handdiff-scores.json');
+      const data = opts.handDiffScores || JSON.parse(fs.readFileSync(scorePath, 'utf8'));
+      handDiffResource = { ok: true, data };
+      HANDDIFF_VALIDATED.set(handDiffResource.data, validateHandDiffScores(handDiffResource.data));
+    } catch (error) {
+      const reason = error?.code === 'ENOENT' ? 'score_resource_missing' : 'score_resource_invalid';
+      handDiffResource = { ok: false, reason };
+      console.warn(`H6 자원 실패: ${reason}`);
+    }
+  }
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'persona-'));
   const bust = '?t=' + Date.now();
   const mods = ['calcWeakness.js', 'persona.js', 'normTitle.js', 'reachNps.js'];
   await Promise.all(mods.map(async (n) => {
-    fs.writeFileSync(path.join(tmp, n), await fetchText(`${GIST_RAW}/${n}${bust}`));
+    fs.writeFileSync(path.join(tmp, n), await getText(`${GIST_RAW}/${n}${bust}`));
   }));
   const req = createRequire(path.join(tmp, 'x.js'));
   const weaknessLib = req(path.join(tmp, 'calcWeakness.js'));
@@ -206,7 +223,7 @@ export async function loadPersonaResources(opts = {}) {
     const files = ['normTitle.js', 'onlyOSR.js', 'OSR13.5+.js', 'onlyOSRtoEreter.js', 'userRateStar.js', 'spUserRateStar.js', 'spSkillCpi.js', 'cpiStar.js', 'patternScoreKernel.js'];
     for (const n of files) {
       const url = n === 'spUserRateStar.js' ? `https://data.iidx.in/lib/${n}${bust}` : `${GIST_RAW}/${n}${bust}`;
-      fs.writeFileSync(path.join(tmp, n), await fetchText(url));
+      fs.writeFileSync(path.join(tmp, n), await getText(url));
     }
     officialLibs = {};
     for (const n of ['onlyOSR.js', 'OSR13.5+.js', 'onlyOSRtoEreter.js', 'userRateStar.js', 'spUserRateStar.js', 'spSkillCpi.js', 'cpiStar.js', 'patternScoreKernel.js']) {
@@ -217,30 +234,30 @@ export async function loadPersonaResources(opts = {}) {
   // r★ 모듈은 신규 배포 전 과도기에도 기존 덤프를 막지 않도록 optional. 없으면 호출부가 이전값을 보존한다.
   let userRateStarLib = null;
   try {
-    fs.writeFileSync(path.join(tmp, 'userRateStar.js'), await fetchText(`${GIST_RAW}/userRateStar.js${bust}`));
+    fs.writeFileSync(path.join(tmp, 'userRateStar.js'), await getText(`${GIST_RAW}/userRateStar.js${bust}`));
     userRateStarLib = req(path.join(tmp, 'userRateStar.js'));
   } catch { /* 아직 미배포 */ }
   const [textageMeta, ratingJson, zasaRaw, band1, band2, band3, featScoresJson, rateRef, spSlimRaw, spArrange, spRateRefRaw] = await Promise.all([
-    fetchJson(`${GIST_RAW}/textage-meta.json${bust}`),
-    fetchJson(`${GIST_RAW}/ohSorryRating.json${bust}`),
-    fetchJson(`${GIST_RAW}/zasa-data.json${bust}`),
+    getJson(`${GIST_RAW}/textage-meta.json${bust}`),
+    getJson(`${GIST_RAW}/ohSorryRating.json${bust}`),
+    getJson(`${GIST_RAW}/zasa-data.json${bust}`),
     // patterns 는 웹과 같은 3밴드 사용(patterns-all-slim 은 gist 미갱신 사본이라 사용 금지) — c(차트) 레벨 딥머지.
-    fetchJson(`${GIST_RAW}/patterns-dp-0810.json${bust}`),
-    fetchJson(`${GIST_RAW}/patterns-dp-1112.json${bust}`),
-    fetchJson(`${GIST_RAW}/patterns-dp-rest.json${bust}`),
-    fetchJson(`${GIST_RAW}/feature-scores-slim.json${bust}`),
-    fetchJson(`${GIST_RAW}/rate-reference-slim.json${bust}`).catch(() => null),   // 없으면 self-relative
+    getJson(`${GIST_RAW}/patterns-dp-0810.json${bust}`),
+    getJson(`${GIST_RAW}/patterns-dp-1112.json${bust}`),
+    getJson(`${GIST_RAW}/patterns-dp-rest.json${bust}`),
+    getJson(`${GIST_RAW}/feature-scores-slim.json${bust}`),
+    getJson(`${GIST_RAW}/rate-reference-slim.json${bust}`).catch(() => null),   // 없으면 self-relative
     // SP persona 용 — 실패해도 DP 는 계속(spKeymaps null → spPersona 생략).
-    fetchJson(`${GIST_RAW}/sp-feature-scores-slim.json${bust}`).catch(() => null),
-    fetchJson(`${GIST_RAW}/sp-arrange.json${bust}`).catch(() => null),
-    fetchJson(`${GIST_RAW}/sp-rate-reference.json${bust}`).catch(() => null),   // SP 스코어링 마스터용 인구 rate 기준(gameLevel별). 없으면 SP overallResid null
+    getJson(`${GIST_RAW}/sp-feature-scores-slim.json${bust}`).catch(() => null),
+    getJson(`${GIST_RAW}/sp-arrange.json${bust}`).catch(() => null),
+    getJson(`${GIST_RAW}/sp-rate-reference.json${bust}`).catch(() => null),   // SP 스코어링 마스터용 인구 rate 기준(gameLevel별). 없으면 SP overallResid null
   ]);
-  const spNpsSlimRaw = await fetchJson(`${GIST_RAW}/sp-feature-scores-slim.json${bust}`).catch(() => null);
+  const spNpsSlimRaw = await getJson(`${GIST_RAW}/sp-feature-scores-slim.json${bust}`).catch(() => null);
   if (official) {
     const [ereterRaw, cpiRaw, spFeaturesRaw] = await Promise.all([
-      fetchJson(`${GIST_RAW}/ereter-data.json${bust}`),
-      fetchJson(`${GIST_RAW}/cpi.json${bust}`),
-      fetchJson(`${GIST_RAW}/sp-feature-scores-slim.json${bust}`),
+      getJson(`${GIST_RAW}/ereter-data.json${bust}`),
+      getJson(`${GIST_RAW}/cpi.json${bust}`),
+      getJson(`${GIST_RAW}/sp-feature-scores-slim.json${bust}`),
     ]);
     ereterData = Array.isArray(ereterRaw) ? { charts: ereterRaw, extractedAt: null, players: null }
       : ereterRaw && Array.isArray(ereterRaw.charts) ? {
@@ -370,6 +387,9 @@ export async function loadPersonaResources(opts = {}) {
     zasaData: Array.isArray(zasaRaw.charts) ? zasaRaw.charts : zasaRaw,
     patternsMap, featScores: featScoresJson.scores, rateRef, spKeymaps, spRateRef, pop, popmean, popmeanSp, reachNpsLib,
     populationNormStatus,
+    handDiffResource,
+    handDiffMeasurementVersion: HANDDIFF_MEASUREMENT_VERSION,
+    handDiffStats: { calculated: 0, notCalculated: 0, reasons: {} },
     spNpsScores: spNpsSlimRaw?.scores ?? null, spNpsSchemaVersion: spNpsSlimRaw?._meta?.npsSchemaVersion ?? null,
   };
   if (official) Object.assign(result, {
@@ -918,7 +938,10 @@ export function featsFor(charts, R, isSp) {
 // 차트 배열 → persona 필드. 표본 부족/실패 시 null.
 //   반환: { head, oneLiner, prose, report, tags, nCharts, _v }
 export function personaFor(allCharts, R, userRow = null) {
-  if (!Array.isArray(allCharts) || allCharts.length < MIN_CHARTS) return null;
+  if (!Array.isArray(allCharts) || allCharts.length < MIN_CHARTS) {
+    recordHandDiffResult(R, { calculated: false, reason: 'insufficient_charts' });
+    return null;
+  }
   const vec = R.weaknessLib.calcUserWeakness({
     allCharts, patternsMap: R.patternsMap, normFn: R.norm,
     ratingMap: R.ratingData, zasaMap: R.zasaData, rateRef: R.rateRef,
@@ -1012,6 +1035,14 @@ export function personaFor(allCharts, R, userRow = null) {
     lampStats: vec.__lampStats || null,          // 풀콤보/EX하드 마스터 칭호용 FC/PFC 비중
     maxMinusStats: maxMinusStatsOf(allCharts, (c) => c.noteCount),   // 스코어링 마스터 — 어나더+ MAX-권 비율 (2026-08-10 기준 교체)
   };
+  const handDiffResult = R.handDiffResource?.ok
+    ? handDiffForEntries(vec.__entries || [], R.handDiffResource.data)
+    : { calculated: false, reason: R.handDiffResource?.reason || 'score_resource_missing' };
+  profile.handDiff = handDiffResult.calculated
+    ? { ...handDiffResult.handDiff, calculated: true }
+    : { calculated: false, reason: handDiffResult.reason };
+  profile.handDiffVersion = R.handDiffMeasurementVersion || HANDDIFF_MEASUREMENT_VERSION;
+  recordHandDiffResult(R, handDiffResult);
   const rich = R.personaLib.richReportOf(profile);
   const P = rich.persona;
   const i18n = {};   // ja/en 본문(head/report) — 웹 언어 버튼용. ko 는 최상위 head/report.
@@ -1026,4 +1057,21 @@ export function personaFor(allCharts, R, userRow = null) {
   };
   if (P.patternAxes !== undefined) result.patternAxes = P.patternAxes;
   return result;
+}
+
+function recordHandDiffResult(R, result) {
+  if (!R || !result) return;
+  const stats = R.handDiffStats ||= { calculated: 0, notCalculated: 0, reasons: {} };
+  if (result.calculated) stats.calculated += 1;
+  else {
+    stats.notCalculated += 1;
+    const reason = result.reason || 'unknown';
+    stats.reasons[reason] = (stats.reasons[reason] || 0) + 1;
+  }
+}
+
+export function logHandDiffSummary(R) {
+  const stats = R?.handDiffStats || { calculated: 0, notCalculated: 0, reasons: {} };
+  const reasons = Object.entries(stats.reasons).map(([reason, count]) => `${reason} ${count}`).join(', ') || '없음';
+  console.log(`H6 잔차: 계산됨 ${stats.calculated}명 / 계산 안 됨 ${stats.notCalculated}명 (사유: ${reasons})`);
 }

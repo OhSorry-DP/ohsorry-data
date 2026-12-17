@@ -298,7 +298,7 @@ async function runSingle(id) {
   if (normMismatches.length) throw populationNormError(normMismatches);
   if (official) {
     const { fetchDpArrange } = await import('./dp-arrange.mjs');
-    return updateSinglePersona(id, { client, official,
+    const result = await updateSinglePersona(id, { client, official,
       calculate: async (data, { histRows }) => {
         const [songsSource, arrange] = await Promise.all([client.read('songs.json'), fetchDpArrange(id)]);
         if (!songsSource) throw new Error('R2 songs.json missing');
@@ -306,14 +306,18 @@ async function runSingle(id) {
         if (!Array.isArray(songs)) throw new TypeError('R2 songs.json must be an array');
         return historyPersonaFields(id, data, histRows, songs, arrange, R, engine);
       } });
+    engine.logHandDiffSummary(R);
+    return result;
   }
   const [songs, arrange] = await Promise.all([client.read('songs.json'), fetchDpArrange(id)]);
   if (!songs) throw new Error('R2 songs.json missing');
   const songById = new Map(JSON.parse(songs.body).map(song => [song.song_id, song]));
   let attempt = 0;
-  return updateSinglePersona(id, { client,
+  const result = await updateSinglePersona(id, { client,
     calculate: async data => personaFields(data, R, songById,
       attempt++ === 0 ? arrange : await fetchDpArrange(id), engine) });
+  engine.logHandDiffSummary(R);
+  return result;
 }
 
 export async function main(args = process.argv.slice(2), deps = {}) {
@@ -334,7 +338,7 @@ export async function main(args = process.argv.slice(2), deps = {}) {
   if (args.includes('--sp-only')) {
     const options = parseArgs(args);
     const engine = deps.engine || await import('./persona-lib.mjs');
-    const R = deps.R || await engine.loadPersonaResources();
+    const R = deps.R || await engine.loadPersonaResources({ handDiff: false });
     const { conditionalR2Client } = await import('./r2-client.mjs');
     const client = deps.client || conditionalR2Client({ account: process.env.CLOUDFLARE_ACCOUNT_ID,
       token: process.env.CLOUDFLARE_R2_TOKEN || process.env.CLOUDFLARE_API_TOKEN });
@@ -378,6 +382,7 @@ export async function main(args = process.argv.slice(2), deps = {}) {
     const { fetchDpArrange } = await import('./dp-arrange.mjs');
     const results = await runHistoryBatch({ ids, client, R, songs, engine, dry: options.dry,
       concurrency: options.concurrency, arrangeFor: deps.arrangeFor || fetchDpArrange });
+    engine.logHandDiffSummary(R);
     const failed = results.filter(result => result.error || result.conflicted);
     const unchanged = results.filter(result => result.unchanged || (result.dry && !result.changed)).length;
     const changed = results.filter(result => result.updated || (result.dry && result.changed)).length;
@@ -386,7 +391,7 @@ export async function main(args = process.argv.slice(2), deps = {}) {
     if (failed.length) process.exitCode = 1;
     return results;
   }
-  const { loadPersonaResources, attachArrange, chartsFromGridRows, personaFor, spChartsFromGridRows, spPersonaFor, reachNpsFor, spReachNpsFor } = await import('./persona-lib.mjs');
+  const { loadPersonaResources, attachArrange, chartsFromGridRows, personaFor, spChartsFromGridRows, spPersonaFor, reachNpsFor, spReachNpsFor, logHandDiffSummary } = await import('./persona-lib.mjs');
   const { fetchDpArrangeByUser } = await import('./dp-arrange.mjs');
   // 자격 누락/조회 실패/불완전한 페이지는 R2 작업 전에 중단한다. 배치 없음으로 대체하지 않는다.
   const arrangeByUser = await fetchDpArrangeByUser();
@@ -572,6 +577,7 @@ export async function main(args = process.argv.slice(2), deps = {}) {
   });
   fs.rmSync(TMP, { recursive: true, force: true });
   console.log(`완료: PUT ${put} / 무변화 ${same} / R2·git 모두없음 ${miss} / 실패 ${fail} (DP ${dpOk} · SP ${spOk} 생성)`);
+  logHandDiffSummary(R);
   if (fail) process.exit(1);
 }
 
