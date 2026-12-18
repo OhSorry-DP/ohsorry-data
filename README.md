@@ -131,6 +131,15 @@ https://data.iidx.in/version.json
 
 ## 변경 이력
 
+### 2026-12-18 — persona 표시 신뢰도 조정과 양손 조합 신뢰도 반영
+
+- DP 스크무리 `scrMis`는 사용자 결정으로 무리스크 재정의안을 폐기하고 persona 표시에서 제외했다(Rating `265e884`). 계산·`MURI_NORM`·popmean `muri.scrMis`·8배치 무리스크 고정 벌점·코치 `getSkillProfile`의 `muri.scrMis`는 유지한다(G1). 재정의 실측은 395명 중 270명 표시, 반분 신뢰도 약 0.5이며 기존 gate 0.05에서는 0명 표시다. 기존 `#스크무리내성` 102명·`#스크무리↓` 32명 표시는 0명, 무리 섹션 134명에서 항목을 제거하고 서사 22명의 문장을 교체했다.
+- 나선 손별 대비 SB는 −0.4~0.3, 왼손−오른손은 −0.03으로 신호가 없어 그룹 줄 손별 세부와 「세부적으로」 나선 문장을 제거했다(Rating R1 `cae0a94`). 절대값 SB 약 0.9는 공통 요인이다. 395명에서 손별 세부는 309→0명, 나선 문장은 63→0명이다. 합산 세부로 돌아가지 않으며 계산·공급·나선 4축 popmean·`lay.spiralDev`·S6 검사는 유지한다. 근거: `D:/work/scratchpad/persona-encourage/handdiff-spiral-reliability.md`.
+- 양손 조합 반분 신뢰도는 배치 반영 엔트리를 차트 ID MD5 첫 바이트의 홀짝으로 나눈 뒤, 각 반쪽 `handDiffForEntries` 결과에서 조합 mean−부모 p mean을 구한다. 유효 사용자 30명 이상 축에 Pearson → Spearman–Brown을 반올림 없이 적용하고, 누락·비유한 값을 제외해 `0.5 <= rel <= 1`인 축만 후보로 쓴다. z 순위·임계 −2.5 및 세부 −1.0, 부모 p 그룹 평가는 유지한다.
+- Rating R2 `4c9d6c1`은 로컬 `profile.handDiffSplit`, R3 `3231a1f`는 `axes.handDiff.{f,d}[id].rel`, R4 `53e5ea5`는 `handDiffAxisZ`, R5 `2456ba3`는 7p2 `dpHandDiffSplit`·7p3 `personaPopmeanDpReliability` 정의 버전을 담당한다. data `7fad0767f`는 기존 승인 운영 공급본에 `rel`만 병합했고 다른 필드는 불변임을 확인했다.
+- 395명 고정 스냅샷에서 계열 204축 중 `rel` 182축, `rel >= 0.5` 76축이며 세부 768축 중 `rel` 510축, `rel >= 0.5` 198축이다. 같은 profile·운영 μσ 렌더 비교에서 약한 조합 이름은 286→268명, 강한 조합은 224→212명, 조합 연습 문장은 21→6명(그대로 1·교체 5·사라짐 15·새로 0)이다. 다른 섹션·태그 변화는 없다.
+- R1~R5 각 한 곳을 깨는 변이에서 테스트가 각각 4·2·1·3·1건 실패했고 변이는 원복했다. Rating persona·analyze/dp·check 96/96, regenerate 11/11 통과. 배포 상태: `로컬 완료 · push·gist·R2·repersona 전`.
+
 ### 2026-12-18 — 양손독립 미표시·나선계단 손별 분리·양손 조합 표시
 
 - 사용자 결정으로 `HANDS_INDEP` 「양손이 같이 바쁜 패턴」을 양손협응 줄 세부와 「세부적으로」 후보에서만 제외했다. `decode-textage-pattern.js`의 `calcHandRoleDebug`가 마디 단위로 양손 각각 2노트 이상을 「양손 활성」으로 보는 거친 기준이다. 계산·그룹 평균·인구 통계와 SP는 유지했다. 395명×3언어 대조에서 해당 문구는 930건에서 0건으로 줄고 다른 섹션·태그 변화는 0건이었다. Rating `ec4e383`. 게시·백필 완료: 게시 직후 1차 백필은 gist raw 캐시로 구 엔진이 돌아 재실행했고, CAS 재실행을 포함해 PUT 548·무변화 5다.
