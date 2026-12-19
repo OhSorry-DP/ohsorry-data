@@ -135,7 +135,7 @@ https://data.iidx.in/version.json
 
 - persona에 신뢰도·표본 조건을 통과한 양손 조합의 부모 평균 대비 약점 `handDiffWeakness`를 공급한다. 부모 차감을 제거하는 변이를 시험에서 검출했다. 커밋: `d177f3c84` `08e7eb21e`.
 - 운영 DP 사용자 347명 중 127명(37%)의 handDiff가 `unregistered_chart`로 전체 실패하던 문제를 점수 자료에 없는 채보만 건너뛰도록 수정했다(`840925921`). 로컬 textage 메타 10-23·textageall 10-27이 신곡 26곡을 누락해 점수 자료를 6651→6684채보로 재생성했다(`1c119f4e4`). 수정 후 배치 사용자 14/14 계산을 확인했다.
-- 검증: 12-19 persona·repersona 시험 285/285 통과. 상태: 로컬 커밋 완료 · push·게시 전. push·repersona는 사용자 확인이 필요하며 popmean 재계산 여부를 검토한다.
+- 검증: 12-19 persona·repersona 시험 285/285 통과. 배포 상태: 게시 완료(12-19) — data `06eb10e8d..838ed57b7` push, lib 6개 gist·R2 게시, repersona PUT 550·무변화 5·실패 3 후 CAS 두 명 재실행 PUT 2, 운영 15116402 `handDiffWeakness` 확인. popmean 재계산은 검토 남음.
 
 ### 2026-12-18 — persona 표시 신뢰도 조정과 양손 조합 신뢰도 반영
 
