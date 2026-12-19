@@ -22,6 +22,65 @@ const DIFF_TO_TEXTAGE = { BEGINNER: 'DB', NORMAL: 'DN', HYPER: 'DH', ANOTHER: 'D
 const DP_DIFF_TO_KEY = { NORMAL: 'DP_NOR', HYPER: 'DP_HYP', ANOTHER: 'DP_ANO', LEGGENDARIA: 'DP_LEG' };
 const MIN_CHARTS = 30;   // 표본 부족 시 persona 생략 (cold-start)
 
+export const PLAY_COLUMNS = ['timestamp', 'song_id', 'title', 'difficulty', 'notes', 'ex_score', 'pgreat', 'great', 'miss_count', 'clear_lamp', 'dj_rate_pct', 'dj_rank', 'judge_16', 'settings_p1_11', 'settings_p2_11', 'battle_flag', 'gauge_p1_w77', 'gauge_p2_w78', 'source'];
+export const PLAY_KEYS = [...PLAY_COLUMNS, 'app_version', 'game_version', 'play_speed', 'detail', 'lane_order_p1', 'lane_order_p2'];
+const playEncoder = new TextEncoder();
+const playByteLength = (value) => playEncoder.encode(value).byteLength;
+const validPlayCount = (value) => Number.isSafeInteger(value) && value >= 0;
+const validPlayLaneOrder = (value) => value === '' || (typeof value === 'string' && /^[0-6]{7}$/.test(value) && new Set(value).size === 7);
+function validPlayFs(value) {
+  return value === null || (value && typeof value === 'object' && !Array.isArray(value)
+    && Object.keys(value).length === 4
+    && ['fast_great', 'fast_good', 'slow_great', 'slow_good'].every((key) => Object.hasOwn(value, key) && validPlayCount(value[key])));
+}
+function validPlayDetail(detail, timestamp) {
+  if (!detail || typeof detail !== 'object' || Array.isArray(detail)) return false;
+  const keys = ['v', 'timestamp', 'complete', 'samples', 'dt_ms', 'p1', 'p2'];
+  if (Object.keys(detail).length !== keys.length || Object.keys(detail).some((key) => !keys.includes(key))) return false;
+  if (detail.v !== 1 || detail.timestamp !== timestamp || typeof detail.complete !== 'boolean'
+    || !validPlayCount(detail.samples) || typeof detail.dt_ms !== 'number' || !Number.isFinite(detail.dt_ms) || detail.dt_ms < 0) return false;
+  const sideKeys = ['fs', 'fs_unresolved', 'fs_ok', 'lanes', 'lanes_ok', 'lane_fs', 'lane_fs_unresolved'];
+  for (const sideName of ['p1', 'p2']) {
+    const side = detail[sideName];
+    if (!side || typeof side !== 'object' || Array.isArray(side) || Object.keys(side).length !== sideKeys.length || Object.keys(side).some((key) => !sideKeys.includes(key))) return false;
+    if (!validPlayFs(side.fs) || !validPlayCount(side.fs_unresolved) || typeof side.fs_ok !== 'boolean'
+      || !Array.isArray(side.lanes) || side.lanes.length !== 8
+      || !side.lanes.every((lane) => Array.isArray(lane) && lane.length === 6 && lane.every(validPlayCount))
+      || typeof side.lanes_ok !== 'boolean'
+      || !(side.lane_fs === null || (Array.isArray(side.lane_fs) && side.lane_fs.length === 8 && side.lane_fs.every((lane) => Array.isArray(lane) && lane.length === 4 && lane.every(validPlayCount))))
+      || !validPlayCount(side.lane_fs_unresolved)) return false;
+    if (!detail.complete && (side.fs !== null || side.lane_fs !== null)) return false;
+  }
+  return true;
+}
+
+// Web functions/api/me/plays.js 의 저장 문서 계약과 동일하게 검증한다.
+export function validatePlaysDocument(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || value.v !== 1 || !Array.isArray(value.plays) || value.plays.length > 1000) return false;
+  return value.plays.every((row) => row && typeof row === 'object' && !Array.isArray(row)
+    && Object.keys(row).every((key) => PLAY_KEYS.includes(key))
+    && PLAY_COLUMNS.every((key) => typeof row[key] === 'string' && playByteLength(row[key]) <= 4096)
+    && ['app_version', 'game_version', 'play_speed'].every((key) => row[key] === undefined || (typeof row[key] === 'string' && playByteLength(row[key]) <= 4096))
+    && ['lane_order_p1', 'lane_order_p2'].every((key) => row[key] === undefined || (validPlayLaneOrder(row[key]) && playByteLength(row[key]) <= 4096))
+    && (row.detail === undefined || validPlayDetail(row.detail, row.timestamp)));
+}
+
+export async function loadPlaysDocument(id, r2) {
+  if (!/^[A-Za-z][A-Za-z0-9]*$/.test(id)) return { plays: [], absent: true };
+  if (!r2 || typeof r2.read !== 'function') throw new TypeError('INF plays R2 reader is required');
+  const source = await r2.read(`plays/${id}.json`);
+  if (!source) return { plays: [], absent: true };
+  let document;
+  try {
+    const raw = source.bytes ?? source.body;
+    const text = typeof raw === 'string' ? raw : new TextDecoder('utf-8', { fatal: true }).decode(raw);
+    document = JSON.parse(text);
+  }
+  catch (error) { throw new Error(`plays/${id}.json JSON 손상`, { cause: error }); }
+  if (!validatePlaysDocument(document)) throw new Error(`plays/${id}.json 계약 위반`);
+  return { plays: document.plays, absent: false };
+}
+
 export const HANDDIFF_MEASUREMENT_VERSION = 'handdiff-residual-v2';
 const HANDDIFF_VALIDATED = new WeakMap();
 const HANDDIFF_CHART_KEYS = new Set(['DP_NOR', 'DP_HYP', 'DP_ANO', 'DP_LEG']);
@@ -462,6 +521,15 @@ export function chartsFromGridRows(rows, textageMeta) {
     });
   }
   return out;
+}
+
+// 공식 grid 차트와 검증된 INF plays를 Rating 분석 엔진의 단일 행 집합으로 합친다.
+export function chartsFromPlays(gridCharts, plays, opts, weaknessLib) {
+  if (!Array.isArray(gridCharts) || !Array.isArray(plays)) throw new TypeError('gridCharts and plays must be arrays');
+  if (!weaknessLib || typeof weaknessLib.mergeInfDpAnalysisCharts !== 'function') throw new TypeError('INF DP 분석 엔진 mergeInfDpAnalysisCharts 누락');
+  if (!opts || typeof opts.iidxId !== 'string' || !opts.iidxId || !Array.isArray(opts.songMaster)
+    || !opts.patternsMap || typeof opts.normFn !== 'function') throw new TypeError('INF DP 분석 자원 누락(iidxId/songMaster/patternsMap/normFn)');
+  return weaknessLib.mergeInfDpAnalysisCharts(gridCharts, plays, opts);
 }
 
 // 전 레벨 DP 차트의 도달선 계산. 값 부재(0건)는 정상 결과로 반환하고 계산 예외는 전파한다.
@@ -960,13 +1028,14 @@ export function featsFor(charts, R, isSp) {
 
 // 차트 배열 → persona 필드. 표본 부족/실패 시 null.
 //   반환: { head, oneLiner, prose, report, tags, nCharts, _v }
-export function personaFor(allCharts, R, userRow = null) {
-  if (!Array.isArray(allCharts) || allCharts.length < MIN_CHARTS) {
+export function personaFor(allCharts, R, userRow = null, plays = [], analysisOpts = null) {
+  const analysisCharts = plays.length ? chartsFromPlays(allCharts, plays, analysisOpts, R.weaknessLib) : allCharts;
+  if (!Array.isArray(analysisCharts) || analysisCharts.length < MIN_CHARTS) {
     recordHandDiffResult(R, { calculated: false, reason: 'insufficient_charts' });
     return null;
   }
   const vec = R.weaknessLib.calcUserWeakness({
-    allCharts, patternsMap: R.patternsMap, normFn: R.norm,
+    allCharts: analysisCharts, patternsMap: R.patternsMap, normFn: R.norm,
     ratingMap: R.ratingData, zasaMap: R.zasaData, rateRef: R.rateRef,
   });
   // ── 프로파일 스냅샷 (dump-all-user-personas.js 와 동일) ──

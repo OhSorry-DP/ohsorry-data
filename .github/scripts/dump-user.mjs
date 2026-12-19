@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { calculateOfficialScores } from './official-score.mjs';
 import { historyInputs } from './persona-lib.mjs';
 import { pathToFileURL, fileURLToPath } from 'node:url';
-import { loadPersonaResources, attachArrange, chartsFromGridRows, personaFor, spChartsFromGridRows, spPersonaFor, reachNpsFor, spReachNpsFor, logHandDiffSummary } from './persona-lib.mjs';
+import { loadPersonaResources, attachArrange, chartsFromGridRows, loadPlaysDocument, personaFor, spChartsFromGridRows, spPersonaFor, reachNpsFor, spReachNpsFor, logHandDiffSummary } from './persona-lib.mjs';
 import { getText } from './r2-client.mjs';
 import { s3R2Client, conditionalR2Client } from './r2-client.mjs';
 import { histGuardEnabled, publishHistWithLease, acquireHistLease, assertHistLease, releaseHistLease, mergeHistUser, mergeHistPending, mergeSlowUser, publishBest, isEdgeSkeletonUser } from './dump-fast-publish.mjs';
@@ -166,7 +166,25 @@ export async function dumpUser(id, personaRes, opts = {}) {
   try {
     dpCharts = inputs ? inputs.dpCharts : chartsFromGridRows(attachArrange(dp, dpArrange), personaRes.textageMeta);
     // 미룸은 이전 덤프 상태를 알 때만 — 모르면(R2 조회 실패) 보존할 값이 없으니 예전처럼 여기서 계산한다.
-    if (!opts.deferPersona || !prevOk) persona = personaFor(dpCharts, personaRes, user[0]);
+    if (!opts.deferPersona || !prevOk) {
+      let plays = [];
+      let analysisOpts = null;
+      if (/^[A-Za-z][A-Za-z0-9]*$/.test(id)) {
+        const r2 = opts.r2 ?? historyClient();
+        const loaded = await loadPlaysDocument(id, r2);
+        plays = loaded.plays;
+        if (plays.length) {
+          const songsSource = await r2.read('songs.json');
+          if (!songsSource) throw new Error('INF DP 분석 자원 누락: songs.json');
+          let songMaster;
+          try { songMaster = JSON.parse((songsSource.bytes ?? songsSource.body).toString('utf8')); }
+          catch (error) { throw new Error('INF DP 분석 자원 손상: songs.json', { cause: error }); }
+          if (!Array.isArray(songMaster)) throw new Error('INF DP 분석 자원 계약 위반: songs.json');
+          analysisOpts = { iidxId: id, songMaster, patternsMap: personaRes.patternsMap, normFn: personaRes.norm };
+        }
+      }
+      persona = personaFor(dpCharts, personaRes, user[0], plays, analysisOpts);
+    }
   } catch (e) {
     personaError = e;
   }

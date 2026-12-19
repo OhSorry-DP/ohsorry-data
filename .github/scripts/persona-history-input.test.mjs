@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { historyInputs, loadPersonaResources, chartsFromGridRows } from './persona-lib.mjs';
+import { createRequire } from 'node:module';
+import { historyInputs, loadPersonaResources, chartsFromGridRows, chartsFromPlays, personaFor, validatePlaysDocument } from './persona-lib.mjs';
 import { mergeScoreHistory } from './score-history.mjs';
+import { validatePlaysDocument as validateWebPlaysDocument } from '../../../ohSorryWeb/functions/api/me/plays.js';
 
 const songs = [{ song_id: 101, title: 'TEST', textage_song_id: 'test', series_no: 34, ac: true, legen: false }];
 const textageMeta = { songs: { test: { title: 'TEST', notes: { DA: 1000, SA: 1000 }, levels: { DA: 12, SA: 12 } } } };
@@ -90,4 +92,115 @@ test('기본 로더 모드 시그니처와 기존 차트 변환은 호환된다'
   const rows = [{ song_id: 101, diff: 3, lamp: 6, ex_score: 1900, title: 'TEST', textage_song_id: 'test', bp: 18 }];
   assert.equal(chartsFromGridRows(rows, textageMeta)[0].noteCount, 1000);
   assert.equal(loadPersonaResources.length, 0);
+});
+
+const playRow = () => ({
+  timestamp: '2026-10-22T01:02:03.123456Z', song_id: '101', title: 'TEST', difficulty: 'DPA', notes: '1000',
+  ex_score: '1800', pgreat: '900', great: '0', miss_count: '20', clear_lamp: '6', dj_rate_pct: '90.00', dj_rank: 'A',
+  judge_16: '900 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0', settings_p1_11: '0 0 0 0 0 0 0 0 0 0 0',
+  settings_p2_11: '', battle_flag: '0', gauge_p1_w77: '', gauge_p2_w78: '', source: 'playdata',
+});
+
+test('plays 문서 검증은 Web 정본과 유효·무효 코퍼스에서 일치한다', () => {
+  const good = { v: 1, plays: [playRow()] };
+  const detail = {
+    v: 1, timestamp: good.plays[0].timestamp, complete: true, samples: 1, dt_ms: 1, p1: {
+      fs: { fast_great: 0, fast_good: 0, slow_great: 0, slow_good: 0 }, fs_unresolved: 0, fs_ok: true,
+      lanes: Array.from({ length: 8 }, () => [0, 0, 0, 0, 0, 0]), lanes_ok: true,
+      lane_fs: Array.from({ length: 8 }, () => [0, 0, 0, 0]), lane_fs_unresolved: 0,
+    }, p2: { fs: null, fs_unresolved: 0, fs_ok: false, lanes: Array.from({ length: 8 }, () => [0, 0, 0, 0, 0, 0]),
+      lanes_ok: false, lane_fs: null, lane_fs_unresolved: 0 },
+  };
+  const validDetail = structuredClone(good); validDetail.plays[0].detail = detail;
+  const validOptional = structuredClone(good); validOptional.plays[0].lane_order_p1 = '0123456';
+  const invalid = [];
+  invalid.push([playRow()]);
+  invalid.push({ v: 1, columns: [playRow()] });
+  for (const mutate of [
+    (row) => delete row.title,
+    (row) => { row.ex_score = 1; },
+    (row) => { row.extra = 'x'; },
+    (row) => { row.title = '가'.repeat(1366); },
+    (row) => { row.lane_order_p1 = '0012345'; },
+    (row) => { row.detail = { v: 1 }; },
+  ]) { const row = playRow(); mutate(row); invalid.push({ v: 1, plays: [row] }); }
+  invalid.push({ v: 2, plays: [] }, { v: 1, plays: Array(1001).fill(playRow()) });
+  const boundary = playRow(); boundary.title = 'a'.repeat(4096);
+  const overBoundary = playRow(); overBoundary.title = 'a'.repeat(4097);
+  const maxRows = { v: 1, plays: Array(1000).fill(playRow()) };
+  const cases = [[good, true], [validDetail, true], [validOptional, true], [{ v: 1, plays: [] }, true],
+    [{ v: 1, plays: [boundary] }, true], [maxRows, true], [invalid[0], false], [invalid[1], false],
+    ...invalid.slice(2).map((value) => [value, false]), [{ v: 1, plays: [overBoundary] }, false]];
+  for (const [document, expected] of cases) {
+    assert.equal(validateWebPlaysDocument(document), expected);
+    assert.equal(validatePlaysDocument(document), expected);
+    assert.equal(validatePlaysDocument(document), validateWebPlaysDocument(document));
+  }
+});
+
+test('빈 plays persona 직렬화는 기존 인자 경로와 바이트가 같다', () => {
+  const OriginalDate = globalThis.Date;
+  const fixed = '2026-10-22T00:00:00.000Z';
+  globalThis.Date = class extends OriginalDate {
+    constructor(...args) { super(...(args.length ? args : [fixed])); }
+  };
+  try {
+    const charts = Array.from({ length: 30 }, (_, i) => ({ title: `곡${i}`, diff: 'ANOTHER', exScore: 100, noteCount: 100, lampNum: 0 }));
+    const R = {
+      weaknessLib: { FEATS: [], calcUserWeakness: () => ({}), mergeInfDpAnalysisCharts: () => { throw new Error('empty plays must skip merge'); } },
+      patternsMap: {}, norm: (s) => s, ratingData: {}, zasaData: [], rateRef: {}, featScores: {},
+      personaLib: { richReportOf: () => ({ head: 'h', report: 'r', persona: { oneLiner: 'o', prose: 'p', tags: [], rel: {} } }) },
+    };
+    const original = personaFor(charts, R);
+    const emptyPlays = personaFor(charts, R, null, [], null);
+    assert.ok(Buffer.from(JSON.stringify(original)).equals(Buffer.from(JSON.stringify(emptyPlays))));
+  } finally { globalThis.Date = OriginalDate; }
+});
+
+test('실제 Rating 엔진은 grid·FLIP·최고 동일 배치를 보존하고 101·1000번째 play를 변환한다', () => {
+  const require = createRequire(import.meta.url);
+  const weaknessLib = require('../../../ohSorryRating/modules/calcWeakness.js');
+  const songMaster = [], patternsMap = {}, plays = [];
+  for (let i = 0; i < 1000; i += 1) {
+    const title = `TEST ${i}`; const textageId = `test${i}`;
+    songMaster.push({ title, textage_song_id: textageId, charts: { DPA: { notes: 10 } } });
+    patternsMap[textageId] = { title, c: { DP_ANO: {} } };
+    const row = {
+      timestamp: `2026-10-22T01:${String(Math.floor(i / 60)).padStart(2, '0')}:${String(i % 60).padStart(2, '0')}Z`,
+      song_id: String(i + 1), title, difficulty: 'DPA', notes: '10', ex_score: i === 2 ? '0' : '20',
+      pgreat: i === 2 ? '0' : '10', great: '0', miss_count: i === 2 ? '10' : '1', clear_lamp: i % 2 ? '4' : '0',
+      dj_rate_pct: '50', dj_rank: 'A', judge_16: i === 2 ? '0 0 10 0 0 0 0 0 0 0 0 0 0 0 0 0' : '10 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0',
+      settings_p1_11: '0 0 0 0 0 0 0 0 0 0 0', settings_p2_11: '',
+      battle_flag: '0', gauge_p1_w77: '', gauge_p2_w78: '', source: 'playdata',
+    };
+    plays.push(row);
+  }
+  const first = plays[0];
+  const duplicate = { ...first, timestamp: '2026-10-23T00:00:00Z', ex_score: '20', pgreat: '10', judge_16: '10 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0', settings_p1_11: '0 0 0 1 0 0 0 0 0 0 0' };
+  const lowerDuplicate = { ...duplicate, timestamp: '2026-10-22T23:00:00Z', ex_score: '18', pgreat: '9', judge_16: '9 0 1 0 0 0 0 0 0 0 0 0 0 0 0 0' };
+  plays.splice(1, 0, duplicate);
+  plays.splice(2, 0, lowerDuplicate);
+  const rejected = [
+    { battle_flag: '1' },
+    { play_speed: '2' },
+    { settings_p1_11: '0 0 6 0 0 0 0 0 0 0 0' },
+    { judge_16: '0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0' },
+    { judge_16: '' },
+  ].map((patch, index) => ({ ...plays[3], ...patch, timestamp: `2026-10-24T00:00:0${index}Z` }));
+  plays.push(...rejected);
+  const grid = [{ title: 'TEST 0', textageSongId: 'test0', diff: 'ANOTHER', exScore: 12, noteCount: 10, lamp: 6, lampNum: 6 }];
+  const before = structuredClone(grid);
+  const opts = { iidxId: 'INF123', songMaster, patternsMap, normFn: (s) => String(s).toLowerCase() };
+  const converted = chartsFromPlays(grid, plays, opts, weaknessLib);
+  assert.deepEqual(grid, before);
+  assert.ok(converted.some((row) => row.title === 'TEST 0' && row._gridLampNum === 6));
+  const firstChart = converted.filter((row) => row.title === 'TEST 0');
+  assert.deepEqual(firstChart.map((row) => row.arrange).sort(), [0, 1]);
+  assert.equal(firstChart.find((row) => row.arrange === 1).exScore, 20);
+  assert.ok(converted.some((row) => row.title === 'TEST 100' && row.exScore === 20));
+  assert.ok(converted.some((row) => row.title === 'TEST 999' && row.exScore === 20));
+  assert.ok(converted.some((row) => row.title === 'TEST 1' && row.lampNum === 4));
+  assert.ok(converted.some((row) => row.title === 'TEST 2' && row.lampNum === 0 && row.exScore === 0));
+  assert.equal(converted.find((row) => row.title === 'TEST 3')?.timestamp, '2026-10-22T01:00:03Z');
+  assert.ok(rejected.every(({ timestamp }) => !converted.some((row) => row.timestamp === timestamp)));
 });
