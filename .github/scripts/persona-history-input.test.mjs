@@ -101,6 +101,7 @@ test('운영 songs.json 행에 textage-meta의 다섯 DP 노트 수를 결합한
     DPB: { notes: 101 }, DPN: { notes: 201 }, DPH: { notes: 301 }, DPA: { notes: 401 }, DPL: { notes: 501 },
   } }]);
   assert.throws(() => createSongMaster(operationalSongs, {}), /textage-meta songs/);
+  assert.throws(() => createSongMaster(operationalSongs, { songs: { test: { notes: {} } } }), /textage-meta 노트 결합 0곡/);
 });
 
 const playRow = () => ({
@@ -220,8 +221,35 @@ test('실제 Rating 엔진은 grid·FLIP·최고 동일 배치를 보존하고 1
   assert.ok(converted.some((row) => row.timestamp === assist.timestamp));
   assert.ok(rejected.every(({ timestamp }) => !converted.some((row) => row.timestamp === timestamp)));
   const missingPatterns = { ...patternsMap, test0: { title: 'TEST 0', c: {} } };
-  assert.throws(() => chartsFromPlays(grid, [first], { ...opts, patternsMap: missingPatterns }, weaknessLib), /분석 자원 누락/);
+  const second = { ...plays[1], title: 'TEST 1', song_id: '2', timestamp: '2026-10-22T02:00:00Z' };
+  const withoutFirstPattern = chartsFromPlays(grid, [first, second], { ...opts, patternsMap: missingPatterns }, weaknessLib);
+  assert.ok(withoutFirstPattern.some((row) => row.title === 'TEST 1' && row.timestamp === second.timestamp));
+  assert.ok(!withoutFirstPattern.some((row) => row.title === 'TEST 0' && row.timestamp === first.timestamp));
   const missingNotes = songMaster.map((song) => song.title === 'TEST 0' ? { ...song, charts: {} } : song);
-  assert.throws(() => chartsFromPlays(grid, [first], { ...opts, songMaster: missingNotes }, weaknessLib), /분석 자원 누락/);
-  assert.throws(() => chartsFromPlays(grid, [first], { ...opts, songMaster: [] }, weaknessLib), /곡 식별 모호/);
+  const withoutFirstNotes = chartsFromPlays(grid, [first, second], { ...opts, songMaster: missingNotes }, weaknessLib);
+  assert.ok(withoutFirstNotes.some((row) => row.title === 'TEST 1' && row.timestamp === second.timestamp));
+  assert.ok(!withoutFirstNotes.some((row) => row.title === 'TEST 0' && row.timestamp === first.timestamp));
+  const withoutSongMaster = chartsFromPlays(grid, [first], { ...opts, songMaster: [] }, weaknessLib);
+  assert.equal(withoutSongMaster.length, 1);
+  assert.ok(withoutSongMaster[0]._analysisSource === 'grid');
+  assert.ok(!withoutSongMaster.some((row) => row.timestamp === first.timestamp));
+});
+
+test('textage_song_id가 null인 플레이만 제외하고 정상 플레이는 persona 계산에 반영한다', () => {
+  const require = createRequire(import.meta.url);
+  const weaknessLib = require('../../../ohSorryRating/modules/calcWeakness.js');
+  const operationalSongs = [
+    { song_id: 1, title: 'NO TEXTAGE', textage_song_id: null },
+    { song_id: 2, title: 'TEST', textage_song_id: 'test' },
+  ];
+  const songMaster = createSongMaster(operationalSongs, { songs: { test: { notes: { DA: 1000 } } } });
+  const patternsMap = { test: { title: 'TEST', c: { DP_ANO: {} } } };
+  const validPlay = { ...playRow(), notes: '1000', judge_16: '900 0 100 0 0 0 0 0 0 0 0 0 0 0 0 0' };
+  const unidentified = { ...validPlay, song_id: '1', title: 'NO TEXTAGE', timestamp: '2026-10-22T02:00:00Z' };
+  const normal = { ...validPlay, song_id: '2', timestamp: '2026-10-22T02:01:00Z' };
+  const result = chartsFromPlays([], [unidentified, normal], {
+    iidxId: 'INF123', songMaster, patternsMap, normFn: value => String(value).toLowerCase(),
+  }, weaknessLib);
+  assert.ok(result.some((row) => row.title === 'TEST' && row.timestamp === normal.timestamp));
+  assert.ok(!result.some((row) => row.title === 'NO TEXTAGE' && row.timestamp === unidentified.timestamp));
 });

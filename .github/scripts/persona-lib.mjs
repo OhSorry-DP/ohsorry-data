@@ -29,7 +29,7 @@ export function createSongMaster(songs, textageMeta) {
   if (!textageMeta?.songs || typeof textageMeta.songs !== 'object' || Array.isArray(textageMeta.songs)) {
     throw new TypeError('INF DP 분석 자원 누락: textage-meta songs');
   }
-  return songs.map((song) => {
+  const songMaster = songs.map((song) => {
     if (!song || typeof song !== 'object' || Array.isArray(song)) throw new TypeError('INF DP 분석 자원 계약 위반: songs.json 행');
     const notes = textageMeta.songs[song.textage_song_id]?.notes || {};
     const charts = {};
@@ -38,6 +38,10 @@ export function createSongMaster(songs, textageMeta) {
     }
     return { ...song, charts };
   });
+  if (!songMaster.some((song) => ['DPN', 'DPH', 'DPA', 'DPL'].some((chart) => song.charts[chart]?.notes > 0))) {
+    throw new TypeError('INF DP 분석 자원 계약 위반: textage-meta 노트 결합 0곡');
+  }
+  return songMaster;
 }
 
 export const PLAY_COLUMNS = ['timestamp', 'song_id', 'title', 'difficulty', 'notes', 'ex_score', 'pgreat', 'great', 'miss_count', 'clear_lamp', 'dj_rate_pct', 'dj_rank', 'judge_16', 'settings_p1_11', 'settings_p2_11', 'battle_flag', 'gauge_p1_w77', 'gauge_p2_w78', 'source'];
@@ -547,21 +551,6 @@ export function chartsFromPlays(gridCharts, plays, opts, weaknessLib) {
   if (!weaknessLib || typeof weaknessLib.mergeInfDpAnalysisCharts !== 'function') throw new TypeError('INF DP 분석 엔진 mergeInfDpAnalysisCharts 누락');
   if (!opts || typeof opts.iidxId !== 'string' || !opts.iidxId || !Array.isArray(opts.songMaster)
     || !opts.patternsMap || typeof opts.normFn !== 'function') throw new TypeError('INF DP 분석 자원 누락(iidxId/songMaster/patternsMap/normFn)');
-  const playDiffs = { DPB: ['BEGINNER', null], DPN: ['NORMAL', 'DP_NOR'], DPH: ['HYPER', 'DP_HYP'], DPA: ['ANOTHER', 'DP_ANO'], DPL: ['LEGGENDARIA', 'DP_LEG'] };
-  for (const row of plays) {
-    const diff = playDiffs[String(row?.difficulty || '').toUpperCase()];
-    if (!diff || !diff[1] || row?.source !== 'playdata' || String(row.battle_flag) !== '0') continue;
-    const exact = opts.songMaster.filter((song) => song && song.title === row.title);
-    const matches = exact.length ? exact : opts.songMaster.filter((song) => song && opts.normFn(song.title || '') === opts.normFn(row.title || ''));
-    if (matches.length !== 1) throw new Error(`INF DP 분석 자원 누락 또는 곡 식별 모호: ${row.title}/${row.difficulty}`);
-    const song = matches[0];
-    const textageId = song.textage_song_id || song.textageSongId || song.textageId;
-    const chart = song.charts?.[String(row.difficulty).toUpperCase()];
-    if (!textageId || !chart || !(typeof chart.notes === 'number' && chart.notes > 0)
-      || !opts.patternsMap[textageId]?.c?.[diff[1]]) {
-      throw new Error(`INF DP 분석 자원 누락: ${row.title}/${row.difficulty}`);
-    }
-  }
   return weaknessLib.mergeInfDpAnalysisCharts(gridCharts, plays, opts);
 }
 
