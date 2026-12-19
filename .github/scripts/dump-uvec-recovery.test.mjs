@@ -16,7 +16,7 @@ async function fixture(t, ids = ['A', 'B']) {
 export async function computeUvecSlice(id, { fetchImpl }) {
   const profile = await (await fetchImpl('https://data.iidx.in/user/' + id + '.json')).json();
   if (profile.fail) throw new Error('calculation failed');
-  return { v: 1, id, date: profile.date, arrangeSig: '', vec: profile.empty ? null : { id } };
+  return { v: 1, id, date: profile.date, arrangeSig: '', playsSig: null, vec: profile.empty ? null : { id } };
 }`);
   const objects = new Map(ids.map((id) => [`user/${id}.json`, JSON.stringify({ date: 1 })]));
   const calls = { writes: [], reads: [] };

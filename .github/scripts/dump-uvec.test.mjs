@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { run, parseArgs } from './dump-uvec.mjs';
-import { imports, collectGraph, createNetwork, createSliceFetch, probeAssets, selectTargets, inputKey, digest } from './uvec-lib.mjs';
+import { imports, collectGraph, createNetwork, createSliceFetch, probeAssets, selectTargets, inputKey, digest, playsSignature } from './uvec-lib.mjs';
 import { md5 } from './r2-client.mjs';
 import { publishUserSlice } from './user-slice.mjs';
 
@@ -22,7 +22,7 @@ export async function computeUvecSlice(id, { fetchImpl }) {
   await fetchImpl('https://data.iidx.in/arrange/' + id + '.json');
   const asset = await (await fetch('https://data.iidx.in/data/common.json')).json();
   if (profile.fail) throw new Error('계산 실패');
-  return { v, id, date: profile.date, arrangeSig: '', vec: profile.empty ? null : { strength: asset.strength } };
+  return { v, id, date: profile.date, arrangeSig: '', playsSig: null, vec: profile.empty ? null : { strength: asset.strength } };
 }`);
   const objects = new Map(ids.map((id) => [`user/${id}.json`, JSON.stringify({ date: 1 })]));
   // 공통 자산(data.iidx.in)은 공개 CDN 이 아니라 R2 REST 로 읽는다 — 픽스처도 R2 객체로 둔다.
@@ -102,12 +102,33 @@ test('입력 키는 URL·ETag 순서 무관, 모듈·자산 변경 모두 감지
   assert.notEqual(inputKey({ a: '1' }, { b: '2' }), inputKey({ a: '2' }, { b: '2' }));
   assert.notEqual(inputKey({ a: '1' }, { b: '2' }), inputKey({ a: '1' }, { b: '3' }));
 });
-test('대상은 신규·user 변경·arrange 변경·입력 키 변경', () => {
+test('대상은 신규·user 변경·arrange 변경·입력 키·plays ETag 변경', () => {
   const users = new Map([['A', 'u'], ['B', 'u'], ['C', 'u']]);
-  const state = { users: { A: { userEtag: 'u', arrangeEtag: null, inputKey: 'k' }, B: { userEtag: 'old', arrangeEtag: null, inputKey: 'k' } } };
+  const state = { users: { A: { userEtag: 'u', arrangeEtag: null, playsEtag: null, inputKey: 'k' }, B: { userEtag: 'old', arrangeEtag: null, playsEtag: null, inputKey: 'k' } } };
   assert.deepEqual(selectTargets(users, new Map(), state, 'k'), ['B', 'C']);
   assert.deepEqual(selectTargets(users, new Map([['A', 'a']]), state, 'k'), ['A', 'B', 'C']);
   assert.deepEqual(selectTargets(users, new Map(), state, 'new'), ['A', 'B', 'C']);
+  assert.deepEqual(selectTargets(users, new Map(), state, 'k', new Map([['A', 'p']])), ['A', 'B', 'C']);
+});
+test('plays 첫 객체 추가·삭제·본문만 변경은 해당 유저를 재계산 대상으로 만든다', () => {
+  const users = new Map([['A', 'u']]), arrangements = new Map();
+  const state = { users: { A: { userEtag: 'u', arrangeEtag: null, playsEtag: null, inputKey: 'k' } } };
+  assert.deepEqual(selectTargets(users, arrangements, state, 'k', new Map([['A', 'first']])), ['A']);
+  state.users.A.playsEtag = 'first';
+  assert.deepEqual(selectTargets(users, arrangements, state, 'k', new Map()), ['A']);
+  state.users.A.playsEtag = 'before';
+  assert.deepEqual(selectTargets(users, arrangements, state, 'k', new Map([['A', 'after']])), ['A']);
+});
+test('plays API 라우팅은 R2 reader의 전체 1000행을 보존한다', async () => {
+  const rows = Array.from({ length: 1000 }, (_, i) => ({ timestamp: String(i) }));
+  const fetchSlice = createSliceFetch({ read: async () => null, readPlays: async () => ({ plays: rows }),
+    network: async () => assert.fail('공개 plays fetch 금지'), assets: {} });
+  const response = await fetchSlice('https://iidx.in/api/ABC/plays?limit=1000');
+  assert.equal((await response.json()).plays.length, 1000);
+});
+test('data와 Web 서명은 동일한 고정 plays 픽스처에 같은 문자열을 만든다', () => {
+  const plays = [{ timestamp: '2026-12-19T01:00:00Z', song_id: '曲🎵', difficulty: 'DPH', ex_score: '1234' }];
+  assert.equal(playsSignature(plays), '1-34e40688428afba7');
 });
 test('기본 dry 쓰기 0·공통 자산 R2 GET 1회(공개 CDN 0)·전역 복구·간격 250ms', async (t) => {
   const f = await fixture(t), original = globalThis.fetch;

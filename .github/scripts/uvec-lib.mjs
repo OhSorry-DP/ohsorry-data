@@ -7,6 +7,21 @@ import { createHash } from 'node:crypto';
 export const digest = (body) => createHash('sha256').update(body).digest('hex');
 export const etag = (value) => String(value || '').replace(/^W\//i, '').replace(/^"|"$/g, '');
 export const inputKey = (modules, assets) => digest(JSON.stringify([...Object.entries(modules), ...Object.entries(assets)].sort(([a], [b]) => a.localeCompare(b))));
+const stableValue = (value) => {
+  if (Array.isArray(value)) return '[' + value.map(stableValue).join(',') + ']';
+  if (value && typeof value === 'object') return '{' + Object.keys(value).sort().map((key) => JSON.stringify(key) + ':' + stableValue(value[key])).join(',') + '}';
+  return JSON.stringify(value);
+};
+export function playsSignature(plays) {
+  const value = stableValue(plays);
+  let hashA = 0x811c9dc5, hashB = 0x9e3779b9;
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    hashA = Math.imul(hashA ^ code, 0x01000193) >>> 0;
+    hashB = Math.imul(hashB ^ (code + i), 0x85ebca6b) >>> 0;
+  }
+  return plays.length + '-' + hashA.toString(16).padStart(8, '0') + hashB.toString(16).padStart(8, '0');
+}
 
 // 문자열·주석을 토큰으로 분리해 정적 import/export와 리터럴 동적 import를 찾는다.
 // 실행 시에만 정해지는 import는 그래프를 보장할 수 없으므로 중단한다.
@@ -136,7 +151,7 @@ export async function probeAssets(previous, network, readAsset = null) {
   return assets;
 }
 
-export function createSliceFetch({ read, readAsset = null, network, assets, base = 'https://iidx.in/' }) {
+export function createSliceFetch({ read, readPlays = null, readAsset = null, network, assets, base = 'https://iidx.in/' }) {
   const cache = new Map();
   const failures = [];
   const fetchSlice = async (input, init) => {
@@ -151,6 +166,14 @@ export function createSliceFetch({ read, readAsset = null, network, assets, base
       let body;
       try { body = await read(key); } catch (error) { failures.push(error); throw error; }
       return new Response(body, { status: body === null ? 404 : 200, headers: { 'content-type': 'application/json' } });
+    }
+    const playsMatch = url.pathname.match(/^\/api\/([A-Za-z][A-Za-z0-9]*)\/plays$/);
+    if (playsMatch && readPlays) {
+      const id = decodeURIComponent(playsMatch[1]);
+      try {
+        const value = await readPlays(id);
+        return new Response(JSON.stringify({ iidx_id: id, plays: value.plays }), { status: 200, headers: { 'content-type': 'application/json' } });
+      } catch (error) { failures.push(error); throw error; }
     }
     if (!cache.has(url.href)) cache.set(url.href, (async () => {
       if (readAsset && url.host === DATA_HOST) {
@@ -175,11 +198,12 @@ export function createSliceFetch({ read, readAsset = null, network, assets, base
   return fetchSlice;
 }
 
-export function selectTargets(users, arrangements, state, key) {
+export function selectTargets(users, arrangements, state, key, plays = new Map()) {
   const targets = [];
   for (const [id, userEtag] of users) {
     const old = state.users[id], arrangeEtag = arrangements.get(id) ?? null;
-    if (!old || old.userEtag !== userEtag || old.arrangeEtag !== arrangeEtag || old.inputKey !== key) targets.push(id);
+    if (!old || old.userEtag !== userEtag || old.arrangeEtag !== arrangeEtag || old.inputKey !== key
+      || !Object.hasOwn(old, 'playsEtag') || old.playsEtag !== (plays.get(id) ?? null)) targets.push(id);
   }
   return targets.sort();
 }

@@ -1,6 +1,7 @@
 import { pathToFileURL } from 'node:url';
 import * as r2 from './r2-client.mjs';
-import { collectGraph, createNetwork, createSliceFetch, probeAssets, selectTargets, inputKey, etag } from './uvec-lib.mjs';
+import { collectGraph, createNetwork, createSliceFetch, probeAssets, selectTargets, inputKey, etag, playsSignature } from './uvec-lib.mjs';
+import { loadPlaysDocument } from './persona-lib.mjs';
 
 export function parseArgs(args) {
   const options = { apply: false, webBase: 'https://iidx.in/', maxUsers: 100 };
@@ -35,19 +36,33 @@ export async function run({ apply = false, webBase = 'https://iidx.in/', maxUser
       .map(({ key, etag: tag }) => { if (!etag(tag)) throw new Error(`ETag 없음: ${key}`); return [key.slice(prefix.length + 1, -5), etag(tag)]; }));
     const users = ids('user', await io.listEntries('user/'));
     const arrangements = ids('arrange', await io.listEntries('arrange/'));
+    const playsEtags = ids('plays', await io.listEntries('plays/'));
     const remote = new Map((await io.listEntries('uslice/')).filter(({ key }) => /^uslice\/[A-Za-z0-9]+-vec-dp\.json$/.test(key)).map(({ key, etag: tag }) => [key, etag(tag)]));
     graph = await collectGraph(webBase, network);
     // 공통 자산(data.iidx.in)은 공개 CDN 이 아니라 R2 REST 로 읽는다 — uvec-lib DATA_HOST 주석.
     const readAsset = (objectKey) => io.getText(objectKey);
     const assets = await probeAssets(state.assets, network, readAsset);
     const key = inputKey(graph.modules, assets);
-    const targets = selectTargets(users, arrangements, state, key);
+    const targets = selectTargets(users, arrangements, state, key, playsEtags);
     for (const id of users.keys()) {
       if (!remote.has(`uslice/${id}-vec-dp.json`) && !targets.includes(id)) targets.push(id);
     }
     targets.sort();
     stats.targets = targets.length;
     const readCache = new Map();
+    const playsCache = new Map();
+    const readPlays = async (id) => {
+      if (!playsCache.has(id)) playsCache.set(id, (async () => {
+        const objectKey = `plays/${id}.json`, expected = playsEtags.get(id);
+        if (expected === undefined) return { plays: [], etag: null, sig: null };
+        const body = await io.getText(objectKey);
+        if (body === null) throw new Error(`plays 객체 목록 이후 부재: ${objectKey}`);
+        if (/^[a-f\d]{32}$/i.test(expected) && r2.md5(body) !== expected.toLowerCase()) throw new Error(`plays 목록 이후 입력 변경: ${objectKey}`);
+        const document = await loadPlaysDocument(id, { read: async () => ({ body }) });
+        return { plays: document.plays, etag: expected, sig: document.absent ? null : playsSignature(document.plays) };
+      })());
+      return playsCache.get(id);
+    };
     const readInput = async (objectKey) => {
       if (!readCache.has(objectKey)) readCache.set(objectKey, (async () => {
         const body = await io.getText(objectKey);
@@ -59,7 +74,7 @@ export async function run({ apply = false, webBase = 'https://iidx.in/', maxUser
       })());
       return readCache.get(objectKey);
     };
-    const sliceFetch = createSliceFetch({ read: readInput, readAsset, network, assets });
+    const sliceFetch = createSliceFetch({ read: readInput, readPlays, readAsset, network, assets });
     // REST 호출은 계산 자산으로 기록하지 않는다.
     globalThis.fetch = (url, init) => /^https:\/\/api\.cloudflare\.com\//.test(String(url instanceof Request ? url.url : url)) ? network(url, init) : sliceFetch(url, init);
     const { computeUvecSlice } = await import(graph.entry);
@@ -103,14 +118,17 @@ export async function run({ apply = false, webBase = 'https://iidx.in/', maxUser
           continue;
         }
         if (sliceFetch.failures.length) throw sliceFetch.failures[0];
-        if (!slice || slice.v !== 1 || slice.id !== id || !Object.hasOwn(slice, 'date') || !Object.hasOwn(slice, 'arrangeSig') || !Object.hasOwn(slice, 'vec')) throw new Error(`벡터 계약 오류: ${id}`);
+        if (!slice || slice.v !== 1 || slice.id !== id || !Object.hasOwn(slice, 'date') || !Object.hasOwn(slice, 'arrangeSig')
+          || (slice.playsSig != null && typeof slice.playsSig !== 'string') || !Object.hasOwn(slice, 'vec')) throw new Error(`벡터 계약 오류: ${id}`);
+        const plays = await readPlays(id);
+        if ((slice.playsSig ?? null) !== plays.sig) throw new Error(`plays 서명 불일치: ${id}`);
         const body = JSON.stringify(slice), objectKey = `uslice/${id}-vec-dp.json`;
         if (remote.get(objectKey) === r2.md5(body)) stats.skips++;
         else {
           if (apply) { const r = await io.putText(objectKey, body); if (!r?.ok) throw new Error(`vec PUT 실패: ${id}`); }
           stats.puts++;
         }
-        state.users[id] = { userEtag: users.get(id), arrangeEtag: arrangements.get(id) ?? null, inputKey: inputKey(graph.modules, assets) };
+        state.users[id] = { userEtag: users.get(id), arrangeEtag: arrangements.get(id) ?? null, playsEtag: plays.etag, inputKey: inputKey(graph.modules, assets) };
         completed.push(id); stats.computed++;
         await save();
       }
