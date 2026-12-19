@@ -131,6 +131,15 @@ https://data.iidx.in/version.json
 
 ## 변경 이력
 
+### 2026-12-20 — INF DP plays의 페르소나·uvec·코치 사전 계산 반영
+
+- 변경: 페르소나 계산에 plays와 배치 가중을 공급하고 자원이 누락된 행만 제외한다. uvec에 `playsSig`, 상태에 `playsEtag`, 코치 사전 계산 index에 `plays_etag`를 기록한다. 서명 대조는 Web이 서명한 유저에만 적용한다.
+- 변경 파일: `.github/scripts/persona-lib.mjs`, `dump-user.mjs`, `r2-repersona.mjs`, `backfill-personas.mjs`, `uvec-lib.mjs`, `dump-uvec.mjs`, `coach-precompute.mjs` 및 관련 시험.
+- 검증: 12-20 통합 data 시험 607/607 통과. 14e-2의 행별 자원 누락 중단과 14i의 회차 중단은 수정했다. 상세는 Rating [페이즈 문서](../ohSorryRating/docs/phases/phase-inf-plays-20261219/inf-plays.md)에 기록한다.
+- 커밋: `2c29efdd8` `3432c04fe` `3b7c4bcac` `f33557e46` `410ff8fe7` `0439acf0c` `c07e4b16c` `1c6f149c3`.
+- 배포 상태: 로컬 커밋 완료 · push·게시 전.
+- 남은 것: 사용자 확인 후 data push와 repersona·uvec·코치 사전 계산 재실행, 운영 INF 유저 확인.
+
 ### 2026-12-19 — 연습곡 양손 조합 약점 공급과 H6 자료 결함 수정
 
 - persona에 신뢰도·표본 조건을 통과한 양손 조합의 부모 평균 대비 약점 `handDiffWeakness`를 공급한다. 부모 차감을 제거하는 변이를 시험에서 검출했다. 커밋: `d177f3c84` `08e7eb21e`.
