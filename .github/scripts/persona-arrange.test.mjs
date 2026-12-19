@@ -569,10 +569,10 @@ function handDiffResource(scores = {}, failed = []) {
   };
 }
 
-function handDiffSupplySetup({ arrange = 0, popmean = true } = {}) {
+function handDiffSupplySetup({ arrange = 0, popmean = true, residualOffset = 0 } = {}) {
   const { rows, meta } = fixture();
   const entries = rows.map((row, i) => ({
-    chartId: `${row.textage_song_id}|DP_ANO`, residual: Math.floor(i / 10) - 1, arrange,
+    chartId: `${row.textage_song_id}|DP_ANO`, residual: Math.floor(i / 10) - 1 + residualOffset, arrange,
   }));
   const scoreRows = Object.fromEntries(rows.map((row, i) => {
     const group = String(Math.floor(i / 10) + 1).padStart(2, '0');
@@ -813,14 +813,18 @@ test('DP 나선계단 네 축의 실제 배치와 공개 경계', () => {
 
 test('C1 personaFor는 부모 대비 음수·중립·양수 조합과 버전을 공급하며 차감·강중립 제외·문구 변경 시 실패한다', (t) => {
   t.mock.method(Date.prototype, 'toISOString', () => '2026-09-30T00:00:00.000Z');
-  const { rows, meta, R, calls } = handDiffSupplySetup();
+  const { rows, meta, R, calls } = handDiffSupplySetup({ residualOffset: 2 });
+  for (let i = 10; i < 30; i += 1) delete R.handDiffResource.data.scores[`tx${i}`].DP_ANO.p;
   const originalRichReportOf = R.personaLib.richReportOf;
   R.personaLib.richReportOf = (profile, lang) => originalRichReportOf(profile, lang);
   const result = personaFor(chartsFromGridRows(rows, meta), R);
+  assert.equal(calls.profiles[0].handDiff.p.mean, -1);
+  assert.deepEqual(['0101', '0102', '0103'].map((id) => calls.profiles[0].handDiff.f[id].mean), [-1, 0, 1]);
+  assert.deepEqual(['0201', '0202', '0203'].map((id) => calls.profiles[0].handDiff.d[id].mean), [-1, 0, 1]);
   assert.deepEqual(result.handDiffWeakness, {
     scoreVersion: 'handdiff-score-v1', measurementVersion: 'handdiff-residual-v2',
-    f: { '0101': { d: -1, n: 10 }, '0102': { d: 0, n: 10 }, '0103': { d: 1, n: 10 } },
-    d: { '0201': { d: -1, n: 10 }, '0202': { d: 0, n: 10 }, '0203': { d: 1, n: 10 } },
+    f: { '0101': { d: 0, n: 10 }, '0102': { d: 1, n: 10 }, '0103': { d: 2, n: 10 } },
+    d: { '0201': { d: 0, n: 10 }, '0202': { d: 1, n: 10 }, '0203': { d: 2, n: 10 } },
   });
   assert.equal(calls.profiles.length, 3);
   assert.ok(calls.profiles.every((profile) => !Object.hasOwn(profile, 'handDiffWeakness')));
