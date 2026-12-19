@@ -130,6 +130,25 @@ test('data와 Web 서명은 동일한 고정 plays 픽스처에 같은 문자열
   const plays = [{ timestamp: '2026-12-19T01:00:00Z', song_id: '曲🎵', difficulty: 'DPH', ex_score: '1234' }];
   assert.equal(playsSignature(plays), '1-34e40688428afba7');
 });
+test('plays 문서는 있지만 INF DP 행이 없는 유저도 완료하고 plays ETag를 기록한다', async (t) => {
+  const f = await fixture(t, ['A1']);
+  const playsBody = JSON.stringify({ v: 1, plays: [] });
+  f.objects.set('plays/A1.json', playsBody);
+  const result = await f.run({ apply: true });
+  const state = JSON.parse(f.objects.get('meta/uvec-state.json'));
+  assert.equal(result.computed, 1);
+  assert.equal(state.users.A1.playsEtag, md5(playsBody));
+  assert.equal(JSON.parse(f.objects.get('uslice/A1-vec-dp.json')).playsSig, null);
+});
+test('plays 서명이 문자열이면 문서 서명과 다를 때 기존처럼 실패한다', async (t) => {
+  const f = await fixture(t, ['A1']);
+  f.objects.set('plays/A1.json', JSON.stringify({ v: 1, plays: [] }));
+  const slicePath = path.join(f.dir, 'v3/services/uvec-slice.js');
+  const source = await fs.readFile(slicePath, 'utf8');
+  await fs.writeFile(slicePath, source.replace('playsSig: null', "playsSig: 'different'"));
+  await assert.rejects(f.run({ apply: true }), /plays 서명 불일치: A1/);
+  assert.ok(!JSON.parse(f.objects.get('meta/uvec-state.json')).users.A1);
+});
 test('기본 dry 쓰기 0·공통 자산 R2 GET 1회(공개 CDN 0)·전역 복구·간격 250ms', async (t) => {
   const f = await fixture(t), original = globalThis.fetch;
   const result = await f.run();

@@ -121,7 +121,7 @@ export async function run({ apply = false, webBase = 'https://iidx.in/', maxUser
         if (!slice || slice.v !== 1 || slice.id !== id || !Object.hasOwn(slice, 'date') || !Object.hasOwn(slice, 'arrangeSig')
           || (slice.playsSig != null && typeof slice.playsSig !== 'string') || !Object.hasOwn(slice, 'vec')) throw new Error(`벡터 계약 오류: ${id}`);
         const plays = await readPlays(id);
-        if ((slice.playsSig ?? null) !== plays.sig) throw new Error(`plays 서명 불일치: ${id}`);
+        if (typeof slice.playsSig === 'string' && slice.playsSig !== plays.sig) throw new Error(`plays 서명 불일치: ${id}`);
         const body = JSON.stringify(slice), objectKey = `uslice/${id}-vec-dp.json`;
         if (remote.get(objectKey) === r2.md5(body)) stats.skips++;
         else {
