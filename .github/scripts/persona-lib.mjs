@@ -113,6 +113,7 @@ export function handDiffForEntries(entries, scoreData) {
   try { validated = HANDDIFF_VALIDATED.get(scoreData) || validateHandDiffScores(scoreData); HANDDIFF_VALIDATED.set(scoreData, validated); }   // 자원 검증은 자료당 1회 — 유저마다 7MB 전체를 다시 훑지 않는다
   catch { return { calculated: false, reason: 'score_resource_invalid' }; }
   const charts = new Map();
+  const unregisteredCharts = new Set();
   for (const entry of entries) {
     if (!entry || typeof entry.chartId !== 'string' || !entry.chartId.includes('|')) return { calculated: false, reason: 'entry_invalid' };
     if (typeof entry.residual !== 'number' || !Number.isFinite(entry.residual)) return { calculated: false, reason: 'residual_invalid' };
@@ -124,11 +125,9 @@ export function handDiffForEntries(entries, scoreData) {
     if (!Number.isInteger(arrange) || arrange < 0 || arrange > 7) return { calculated: false, reason: 'arrange_invalid' };
     let chart = charts.get(chartId);
     if (!chart) {
-      if (!validated.failedKeys.has(chartId)) {
-        const record = scoreData.scores[songId]?.[chartKey];
-        if (!record) return { calculated: false, reason: 'unregistered_chart' };
-        chart = { entries: [], stages: new Set(), record, arrange };
-      } else chart = { entries: [], stages: new Set(), record: null, arrange };
+      const record = validated.failedKeys.has(chartId) ? null : scoreData.scores[songId]?.[chartKey] || null;
+      if (!record && !validated.failedKeys.has(chartId)) unregisteredCharts.add(chartId);
+      chart = { entries: [], stages: new Set(), record, arrange };
       charts.set(chartId, chart);
     } else if (chart.arrange !== arrange) return { calculated: false, reason: 'duplicate_chart' };
     const stage = entry.stage == null ? null : entry.stage;
@@ -169,7 +168,7 @@ export function handDiffForEntries(entries, scoreData) {
       else (handDiff[layer] ||= {})[id] = value;
     }
   }
-  return { calculated: true, handDiff };
+  return { calculated: true, handDiff, ...(unregisteredCharts.size ? { unregisteredCharts: unregisteredCharts.size } : {}) };
 }
 
 // clearStar 정책은 ohSorryWeb/user/components/helpers.js:16 recBaseStarOf 및
@@ -1095,8 +1094,12 @@ function handDiffWeaknessForProfile(profile, R, handDiffResult) {
 
 function recordHandDiffResult(R, result) {
   if (!R || !result) return;
-  const stats = R.handDiffStats ||= { calculated: 0, notCalculated: 0, reasons: {} };
-  if (result.calculated) stats.calculated += 1;
+  const stats = R.handDiffStats ||= { calculated: 0, notCalculated: 0, reasons: {}, unregisteredCharts: 0, unregisteredChartUsers: 0 };
+  if (result.calculated) {
+    stats.calculated += 1;
+    stats.unregisteredCharts = (stats.unregisteredCharts || 0) + (result.unregisteredCharts || 0);
+    if (result.unregisteredCharts > 0) stats.unregisteredChartUsers = (stats.unregisteredChartUsers || 0) + 1;
+  }
   else {
     stats.notCalculated += 1;
     const reason = result.reason || 'unknown';
@@ -1105,7 +1108,8 @@ function recordHandDiffResult(R, result) {
 }
 
 export function logHandDiffSummary(R) {
-  const stats = R?.handDiffStats || { calculated: 0, notCalculated: 0, reasons: {} };
+  const stats = R?.handDiffStats || { calculated: 0, notCalculated: 0, reasons: {}, unregisteredCharts: 0, unregisteredChartUsers: 0 };
   const reasons = Object.entries(stats.reasons).map(([reason, count]) => `${reason} ${count}`).join(', ') || '없음';
   console.log(`H6 잔차: 계산됨 ${stats.calculated}명 / 계산 안 됨 ${stats.notCalculated}명 (사유: ${reasons})`);
+  console.log(`미등록 채보 건너뜀 ${stats.unregisteredCharts || 0}개(유저 ${stats.unregisteredChartUsers || 0}명)`);
 }

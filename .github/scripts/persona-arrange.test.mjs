@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { attachArrange, chartsFromGridRows, handDiffForEntries, HANDDIFF_MEASUREMENT_VERSION, loadHandDiffScores, loadPersonaResources, personaFor, reachNpsFor, spPersonaFor, transformHandDiffId } from './persona-lib.mjs';
+import { attachArrange, chartsFromGridRows, handDiffForEntries, HANDDIFF_MEASUREMENT_VERSION, loadHandDiffScores, loadPersonaResources, logHandDiffSummary, personaFor, reachNpsFor, spPersonaFor, transformHandDiffId } from './persona-lib.mjs';
 
 function fixture() {
   const rows = Array.from({ length: 30 }, (_, i) => Object.freeze({
@@ -223,16 +223,16 @@ test('운영 점수 자원은 한 번 파싱해 공유하고 잔차는 richRepor
     assert.equal(reportProfiles[3], reportProfiles[4]);
     assert.equal(reportProfiles[3], reportProfiles[5]);
     assert.ok(reportProfiles.slice(0, 3).every(profile => profile.handDiff.calculated === true));
-    assert.ok(reportProfiles.slice(3).every(profile => profile.handDiff.reason === 'unregistered_chart'));
+    assert.ok(reportProfiles.slice(3).every(profile => profile.handDiff.calculated === true));
     assert.ok(reportProfiles.every(profile => profile.feats.NOTES === 0.25));
     assert.ok(first.layoutProfile.length <= 16);
     assert.ok(second.layoutProfile.length <= 16);
     assert.equal(first.head, 'ok');
     assert.equal(second.head, 'ok');
     assert.equal(R.handDiffMeasurementVersion, HANDDIFF_MEASUREMENT_VERSION);
-    assert.equal(R.handDiffStats.calculated, 1);
-    assert.equal(R.handDiffStats.notCalculated, 1);
-    assert.deepEqual(R.handDiffStats.reasons, { unregistered_chart: 1 });
+    assert.equal(R.handDiffStats.calculated, 2);
+    assert.equal(R.handDiffStats.notCalculated, 0);
+    assert.deepEqual([R.handDiffStats.unregisteredCharts, R.handDiffStats.unregisteredChartUsers], [1, 1]);
   } finally {
     JSON.parse = originalParse;
     fs.rmSync(tempDir, { recursive: true, force: true });
@@ -672,8 +672,72 @@ test('H6a 빈 적격 축과 계산 불가를 구분하고 미등록·실패 차�
   const resource = handDiffResource({ low: { DP_NOR: { p: 39 } } }, [['failed', 'DP_NOR']]);
   assert.deepEqual(handDiffForEntries([{ chartId: 'low|DP_NOR', residual: 1 }], resource), { calculated: true, handDiff: {} });
   assert.deepEqual(handDiffForEntries([{ chartId: 'failed|DP_NOR', residual: 1 }], resource), { calculated: true, handDiff: {} });
-  assert.deepEqual(handDiffForEntries([{ chartId: 'missing|DP_NOR', residual: 1 }], resource), { calculated: false, reason: 'unregistered_chart' });
+  assert.deepEqual(handDiffForEntries([{ chartId: 'missing|DP_NOR', residual: 1 }], resource), { calculated: true, handDiff: {}, unregisteredCharts: 1 });
   assert.deepEqual(handDiffForEntries([], resource), { calculated: false, reason: 'no_valid_residuals' });
+});
+
+test('H6 미등록 채보는 평균 잔차에 포함하고 축 집계에서는 측정 실패처럼 제외한다', () => {
+  const score = { p: 50, f: { '0101': 50 }, d: { '0101': 50 } };
+  const scores = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`ok${i}`, { DP_NOR: score }]));
+  const validEntries = Array.from({ length: 10 }, (_, i) => ({ chartId: `ok${i}|DP_NOR`, residual: 2 }));
+  const resource = handDiffResource(scores);
+  const validResult = handDiffForEntries(validEntries, resource);
+  const withUnregistered = handDiffForEntries([...validEntries, { chartId: 'unknown|DP_NOR', residual: 2 }], resource);
+  assert.equal(withUnregistered.calculated, true);
+  assert.equal(withUnregistered.unregisteredCharts, 1);
+  assert.deepEqual(withUnregistered.handDiff, validResult.handDiff);
+
+  const outlier = { chartId: 'unknown|DP_NOR', residual: 10 };
+  const missingResult = handDiffForEntries([...validEntries.map((entry) => ({ ...entry, residual: 0 })), outlier], resource);
+  const failedResult = handDiffForEntries([...validEntries.map((entry) => ({ ...entry, residual: 0 })), { ...outlier, chartId: 'failed|DP_NOR' }], handDiffResource(scores, [['failed', 'DP_NOR']]));
+  assert.deepEqual(missingResult.handDiff, failedResult.handDiff);
+  assert.equal(missingResult.handDiff.p.mean, -10 / 11);
+  assert.equal(missingResult.unregisteredCharts, 1);
+  assert.equal(Object.hasOwn(failedResult, 'unregisteredCharts'), false);
+});
+
+test('H6 미등록 채보도 중복·stage 검증을 유지하고 집계 로그는 합계만 출력한다', () => {
+  const score = { p: 50, f: { '0101': 50 }, d: { '0101': 50 } };
+  const scores = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`ok${i}`, { DP_NOR: score }]));
+  const resource = handDiffResource(scores, [['failed', 'DP_NOR']]);
+  const multipleStages = handDiffForEntries([
+    { chartId: 'unknown|DP_NOR', stage: 'ec', residual: 1 },
+    { chartId: 'unknown|DP_NOR', stage: 'hc', residual: 2 },
+    { chartId: 'failed|DP_NOR', stage: 'ec', residual: 3 },
+  ], resource);
+  assert.deepEqual(multipleStages, { calculated: true, handDiff: {}, unregisteredCharts: 1 });
+  assert.deepEqual(handDiffForEntries([
+    { chartId: 'unknown|DP_NOR', stage: 'ec', residual: 1 },
+    { chartId: 'unknown|DP_NOR', stage: 'ec', residual: 2 },
+  ], resource), { calculated: false, reason: 'duplicate_chart' });
+  assert.deepEqual(handDiffForEntries([
+    { chartId: 'ok0|DP_NOR', residual: 1 }, { chartId: 'ok0|DP_NOR', residual: 1 },
+  ], resource), { calculated: false, reason: 'duplicate_chart' });
+  assert.deepEqual(handDiffForEntries([{ chartId: 'ok0|DP_NOR', residual: NaN }], resource), { calculated: false, reason: 'residual_invalid' });
+
+  const { rows, meta, R } = handDiffSupplySetup();
+  let entries = [...R.weaknessLib.calcUserWeakness({}).__entries];
+  R.weaknessLib.calcUserWeakness = () => ({ NOTES: 0.25, __entries: entries });
+  const charts = chartsFromGridRows(rows, meta);
+  entries = entries.map((entry, i) => i === 0 ? { ...entry, chartId: 'private-user-chart-a|DP_ANO' } : entry);
+  personaFor(charts, R);
+  entries = entries.map((entry, i) => i < 2 ? { ...entry, chartId: `private-user-chart-${i}|DP_ANO` } : entry);
+  personaFor(charts, R);
+  entries = rows.map((row, i) => ({ chartId: `${row.textage_song_id}|DP_ANO`, residual: i / 10 }));
+  personaFor(charts, R);
+  const output = [];
+  const originalLog = console.log;
+  console.log = (message) => output.push(String(message));
+  try { logHandDiffSummary(R); } finally { console.log = originalLog; }
+  assert.equal(R.handDiffStats.unregisteredCharts, 3);
+  assert.equal(R.handDiffStats.unregisteredChartUsers, 2);
+  assert.ok(output.includes('미등록 채보 건너뜀 3개(유저 2명)'));
+  assert.ok(output.every((line) => !line.includes('private-user-chart')));
+
+  const zeroOutput = [];
+  console.log = (message) => zeroOutput.push(String(message));
+  try { logHandDiffSummary({}); } finally { console.log = originalLog; }
+  assert.ok(zeroOutput.includes('미등록 채보 건너뜀 0개(유저 0명)'));
 });
 
 test('H6a3 엔트리 단위 잔차 누적과 고유 차트 수를 계산한다', () => {
@@ -951,7 +1015,7 @@ test('C1 배치 변환 후 profile 값만 소비하고 실패·누락·부모 �
   const unregistered = handDiffSupplySetup();
   unregistered.entries[0].chartId = 'unregistered|DP_ANO';
   const unregisteredBefore = JSON.stringify(unregistered.entries);
-  assert.equal(Object.hasOwn(personaFor(chartsFromGridRows(unregistered.rows, unregistered.meta), unregistered.R), 'handDiffWeakness'), false);
+  assert.equal(Object.hasOwn(personaFor(chartsFromGridRows(unregistered.rows, unregistered.meta), unregistered.R), 'handDiffWeakness'), true);
   assert.equal(JSON.stringify(unregistered.entries), unregisteredBefore);
 });
 
