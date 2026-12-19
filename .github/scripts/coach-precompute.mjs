@@ -56,7 +56,7 @@ export async function produceUser({ webRoot, id, client, dry = false, env = proc
         const contract = await import(new URL('functions/_shared/coach-precompute-contract.js', graphRoot));
         const { EXPECTED_CONTRACT } = await import(new URL('functions/_shared/coach-recs-phys.js', graphRoot));
         const { onRequestCalculated } = await import(graph.entry);
-        const { CELLS, normalizeCellQuery, normalizePhysicalPolicy, indexPath, bodyPath, validateIndex, MAX_BODY_BYTES } = contract;
+        const { CELLS, normalizeCellQuery, normalizePhysicalPolicy, indexPath, bodyPath, validateIndex, normalizePlaysEtag, MAX_BODY_BYTES } = contract;
         const indexKey = indexPath(id);
         if (!indexKey) throw new Error('invalid_id');
         const previous = await client.read(indexKey);
@@ -71,6 +71,10 @@ export async function produceUser({ webRoot, id, client, dry = false, env = proc
           })());
           return snapshot.get(key);
         };
+        const playsKey = /^[A-Z]/.test(id) ? `plays/${id}.json` : null;
+        const playsSource = playsKey ? await read(playsKey) : null;
+        const playsEtag = playsKey ? (playsSource ? normalizePlaysEtag(playsSource.etag) : 'absent') : null;
+        if (playsKey && playsEtag == null) throw new Error('plays_etag_invalid');
         const object = async (key) => {
           const source = await read(key);
           if (!source) return null;
@@ -126,8 +130,12 @@ export async function produceUser({ webRoot, id, client, dry = false, env = proc
         }));
         sources.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
         const policy = normalizePhysicalPolicy(env);
-        const generation = digest(JSON.stringify([graph.coachFingerprint, EXPECTED_CONTRACT, policy, sources, CELLS.map(cell => [cell, cells[cell].body_sha256])]));
+        const generationInputs = [graph.coachFingerprint, EXPECTED_CONTRACT, policy];
+        if (playsKey) generationInputs.push(playsEtag);
+        generationInputs.push(sources, CELLS.map(cell => [cell, cells[cell].body_sha256]));
+        const generation = digest(JSON.stringify(generationInputs));
         const index = { schema: 'coach-recs-precompute/2', id, engine_sha256: graph.coachFingerprint,
+          ...(playsKey ? { plays_etag: playsEtag } : {}),
           physical_contract: EXPECTED_CONTRACT, physical_policy: policy, generation, cells };
         if (!validateIndex(index, { id, engine_sha256: graph.coachFingerprint })) throw new Error('invalid_index');
         result.generation = generation;

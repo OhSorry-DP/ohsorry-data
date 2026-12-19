@@ -12,7 +12,7 @@ import { CELLS, normalizeCellQuery, validateIndex } from '../../../../ohSorryWeb
 
 const webRoot = fileURLToPath(new URL('../../../../ohSorryWeb/', import.meta.url));
 const id = '12345678';
-async function fixture(t, mode = '') {
+async function fixture(t, mode = '', testId = id) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'coach-producer-test-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   await fs.mkdir(path.join(root, 'functions/api/[iidxId]'), { recursive: true });
@@ -24,13 +24,13 @@ async function fixture(t, mode = '') {
 import '../../_shared/coach-precompute-contract.js';
 import '../../_shared/coach-recs-phys.js';
 export async function onRequestCalculated({ request, env }) {
-  const object = await env.DATA.get('user/12345678.json');
+  const object = await env.DATA.get('user/${testId}.json');
   const first = await object.json(); first.mutated = true;
   const fresh = await object.json();
   if (fresh.mutated) throw new Error('json isolation');
   const raw = new Uint8Array(await object.arrayBuffer());
   if (raw[0] !== 31 || raw[1] !== 139) throw new Error('raw gzip lost');
-  await env.DATA.head('arrange/12345678.json');
+  await env.DATA.head('arrange/${testId}.json');
   await env.DATA.get('data/common.json');
   await env.DATA.get('data/missing.json');
   if ('${mode}' === 'transport') { try { await fetch('https://unexpected.invalid/asset'); } catch {} }
@@ -39,7 +39,7 @@ export async function onRequestCalculated({ request, env }) {
   return new Response(body,
     {status: '${mode}' === 'http' ? 500 : 200, headers:{'content-type':'application/json; charset=utf-8'}});
 }`);
-  const objects = new Map([['user/12345678.json', gzipSync('{"v":1}')]]), puts = [];
+  const objects = new Map([[`user/${testId}.json`, gzipSync('{"v":1}')]]), puts = [];
   const client = {
     async read(key) { const bytes = objects.get(key); return bytes === undefined ? null : { bytes: Buffer.from(bytes), etag: `"${digest(bytes)}"` }; },
     async put(key, bytes, etag) {
@@ -51,7 +51,7 @@ export async function onRequestCalculated({ request, env }) {
   const graph = await collectGraph(root, fetch, { mode: 'coach' });
   const fingerprint = graph.coachFingerprint; await graph.cleanup();
   return { root, client, objects, puts, fingerprint,
-    run: (options = {}) => produceUser({ webRoot: root, id, client, env: { COACH_RECS_ENGINE_SHA256: fingerprint }, ...options }) };
+    run: (options = {}) => produceUser({ webRoot: root, id: testId, client, env: { COACH_RECS_ENGINE_SHA256: fingerprint }, ...options }) };
 }
 
 test('48 route bytes·gzip raw/json 격리·2 PUT·index 검증과 REST raw 보존', async t => {
@@ -82,6 +82,33 @@ test('48 route bytes·gzip raw/json 격리·2 PUT·index 검증과 REST raw 보�
   const client = createClient({ CLOUDFLARE_ACCOUNT_ID: 'fixture', CLOUDFLARE_API_TOKEN: 'fixture' }, async () =>
     new Response(raw, { headers: { etag: '"raw"' } }));
   assert.deepEqual((await client.read('data/a.gz')).bytes, raw);
+});
+
+test('INF plays ETag is normalized into index and a plays-only change invalidates generation', async t => {
+  const infId = 'A123456789012';
+  const f = await fixture(t, '', infId);
+  const firstBytes = Buffer.from('{"v":1,"plays":[]}');
+  f.objects.set(`plays/${infId}.json`, firstBytes);
+  const read = f.client.read.bind(f.client);
+  f.client.read = async key => {
+    const object = await read(key);
+    return key === `plays/${infId}.json` && object ? { ...object, etag: '"AbC-123"' } : object;
+  };
+  const first = await f.run();
+  assert.equal(first.ok, true, first.reason);
+  const firstIndex = JSON.parse(f.objects.get(`uslice/${infId}-coach-recs.json`));
+  assert.equal(firstIndex.plays_etag, 'abc-123');
+  const updatedBytes = Buffer.from('{"v":1,"plays":[{"chart":"new"}]}');
+  f.objects.set(`plays/${infId}.json`, updatedBytes);
+  f.client.read = async key => {
+    const object = await read(key);
+    return key === `plays/${infId}.json` && object ? { ...object, etag: '"DeF-456"' } : object;
+  };
+  const second = await f.run();
+  assert.equal(second.ok, true, second.reason);
+  const secondIndex = JSON.parse(f.objects.get(`uslice/${infId}-coach-recs.json`));
+  assert.equal(secondIndex.plays_etag, 'def-456');
+  assert.notEqual(second.generation, first.generation);
 });
 
 test('셀별 바이트 상한은 524288 포함, 524289 거부하며 기존 index를 보존', async t => {
