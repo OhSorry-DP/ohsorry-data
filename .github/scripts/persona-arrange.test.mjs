@@ -569,6 +569,38 @@ function handDiffResource(scores = {}, failed = []) {
   };
 }
 
+function handDiffSupplySetup({ arrange = 0, popmean = true } = {}) {
+  const { rows, meta } = fixture();
+  const entries = rows.map((row, i) => ({
+    chartId: `${row.textage_song_id}|DP_ANO`, residual: Math.floor(i / 10) - 1, arrange,
+  }));
+  const scoreRows = Object.fromEntries(rows.map((row, i) => {
+    const group = String(Math.floor(i / 10) + 1).padStart(2, '0');
+    return [row.textage_song_id, { DP_ANO: {
+      p: 50, f: { [`01${group}`]: 50 }, d: { [`02${group}`]: 50 },
+    } }];
+  }));
+  const scores = handDiffResource(scoreRows);
+  const { R, calls } = resources({ NOTES: 0.25, __entries: entries });
+  R.handDiffResource = { ok: true, data: scores };
+  if (popmean) {
+    const f = {}, d = {};
+    for (let group = 1; group <= 3; group += 1) {
+      f[`01${String(group).padStart(2, '0')}`] = { rel: 0.75, n: 30 };
+      d[`02${String(group).padStart(2, '0')}`] = { rel: 0.75, n: 30 };
+    }
+    R.popmean = { axes: { handDiff: { f, d } } };
+  }
+  return { rows, meta, entries, scores, R, calls };
+}
+
+function handDiffPopulationForProfile(profile, { rel = 0.75, n = 30 } = {}) {
+  const f = {}, d = {};
+  for (const [id] of Object.entries(profile.handDiff.f || {})) f[id] = { rel, n };
+  for (const [id] of Object.entries(profile.handDiff.d || {})) d[id] = { rel, n };
+  return { axes: { handDiff: { f, d } } };
+}
+
 test('H6a 점수 자원은 주입 fetch로 로드하고 64종 손 MIRROR를 검증한다', async () => {
   assert.equal(HANDDIFF_MEASUREMENT_VERSION, 'handdiff-residual-v2');
   const resource = handDiffResource({ song: { DP_NOR: { p: 40, f: { '0101': 40 }, d: { '0101': 40 } } } });
@@ -777,6 +809,161 @@ test('DP 나선계단 네 축의 실제 배치와 공개 경계', () => {
   ]);
   assert.equal(r2.layoutProfile.some(({ key }) => key === 'SPIRAL_UP_L' || key === 'SPIRAL_DN_L'
     || key === 'SPIRAL_DN_R' || key === 'SPIRAL_UP_R'), false);
+});
+
+test('C1 personaFor는 부모 대비 음수·중립·양수 조합과 버전을 공급하며 차감·강중립 제외·문구 변경 시 실패한다', (t) => {
+  t.mock.method(Date.prototype, 'toISOString', () => '2026-09-30T00:00:00.000Z');
+  const { rows, meta, R, calls } = handDiffSupplySetup();
+  const originalRichReportOf = R.personaLib.richReportOf;
+  R.personaLib.richReportOf = (profile, lang) => originalRichReportOf(profile, lang);
+  const result = personaFor(chartsFromGridRows(rows, meta), R);
+  assert.deepEqual(result.handDiffWeakness, {
+    scoreVersion: 'handdiff-score-v1', measurementVersion: 'handdiff-residual-v2',
+    f: { '0101': { d: -1, n: 10 }, '0102': { d: 0, n: 10 }, '0103': { d: 1, n: 10 } },
+    d: { '0201': { d: -1, n: 10 }, '0202': { d: 0, n: 10 }, '0203': { d: 1, n: 10 } },
+  });
+  assert.equal(calls.profiles.length, 3);
+  assert.ok(calls.profiles.every((profile) => !Object.hasOwn(profile, 'handDiffWeakness')));
+  assert.deepEqual([result.head, result.oneLiner, result.prose, result.report, result.tags], ['ko', '요약', '본문', JSON.stringify(calls.profiles[0]), ['태그']]);
+  assert.deepEqual(result.i18n, { ja: { head: 'ja', report: JSON.stringify(calls.profiles[0]) }, en: { head: 'en', report: JSON.stringify(calls.profiles[0]) } });
+  const existingResult = { ...result };
+  delete existingResult.handDiffWeakness;
+  assert.deepEqual(Object.keys(existingResult), ['head', 'oneLiner', 'prose', 'report', 'tags', 'rel', 'nCharts', '_v', 'i18n', 'layoutProfile']);
+  assert.deepEqual(existingResult, {
+    head: 'ko', oneLiner: '요약', prose: '본문', report: JSON.stringify(calls.profiles[0]), tags: ['태그'],
+    rel: result.rel, nCharts: 30, _v: '2026-09-30T00:00:00.000Z',
+    i18n: { ja: { head: 'ja', report: JSON.stringify(calls.profiles[0]) }, en: { head: 'en', report: JSON.stringify(calls.profiles[0]) } },
+    layoutProfile: result.layoutProfile,
+  });
+});
+
+test('C1 rel 0.5·1, 모집단 n=30, 부모·축 n=10은 포함하고 각 rel·n·mean 경계 실패 시 제외한다', () => {
+  const accepted = (rel, n) => {
+    const { rows, meta, R } = handDiffSupplySetup();
+    for (let i = 10; i < 30; i += 1) delete R.handDiffResource.data.scores[`tx${i}`].DP_ANO.p;
+    const f = Object.fromEntries(['0101', '0102', '0103'].map((id) => [id, { rel, n }]));
+    const d = Object.fromEntries(['0201', '0202', '0203'].map((id) => [id, { rel, n }]));
+    R.popmean = { axes: { handDiff: { f, d } } };
+    const result = personaFor(chartsFromGridRows(rows, meta), R);
+    assert.equal(R.handDiffStats.calculated, 1);
+    for (const layer of ['f', 'd']) assert.ok(Object.values(result.handDiffWeakness[layer]).every((axis) => axis.n === 10));
+    return result;
+  };
+  for (const rel of [0.5, 1]) assert.ok(accepted(rel, 30).handDiffWeakness);
+
+  const rejectedPopulation = (field, value, missing = false) => {
+    const { rows, meta, R } = handDiffSupplySetup();
+    const stats = Object.fromEntries(['0101', '0102', '0103'].map((id) => [id, { rel: 0.75, n: 30 }]));
+    const dStats = Object.fromEntries(['0201', '0202', '0203'].map((id) => [id, { rel: 0.75, n: 30 }]));
+    for (const axis of Object.values(stats)) { if (missing) delete axis[field]; else axis[field] = value; }
+    for (const axis of Object.values(dStats)) { if (missing) delete axis[field]; else axis[field] = value; }
+    R.popmean = { axes: { handDiff: { f: stats, d: dStats } } };
+    return personaFor(chartsFromGridRows(rows, meta), R);
+  };
+  for (const rel of [0.499, 1.001, NaN, Infinity, '0.75']) {
+    const { rows, meta, R } = handDiffSupplySetup();
+    const stats = handDiffPopulationForProfile({ handDiff: {
+      f: { '0101': { mean: 0, n: 10 } }, d: { '0201': { mean: 0, n: 10 } },
+    } }, { rel });
+    R.popmean = stats;
+    const result = personaFor(chartsFromGridRows(rows, meta), R);
+    assert.deepEqual(result.handDiffWeakness.f, {});
+    assert.deepEqual(result.handDiffWeakness.d, {});
+  }
+  for (const n of [29, NaN, Infinity, '30']) {
+    const result = rejectedPopulation('n', n);
+    assert.deepEqual(result.handDiffWeakness.f, {});
+    assert.deepEqual(result.handDiffWeakness.d, {});
+  }
+  assert.deepEqual(rejectedPopulation('n', undefined, true).handDiffWeakness.f, {});
+  assert.deepEqual(rejectedPopulation('rel', undefined, true).handDiffWeakness.d, {});
+
+  const axisNine = handDiffSupplySetup();
+  delete axisNine.scores.scores.tx29.DP_ANO.f;
+  delete axisNine.scores.scores.tx29.DP_ANO.d;
+  const axisNineResult = personaFor(chartsFromGridRows(axisNine.rows, axisNine.meta), axisNine.R);
+  assert.equal(Object.keys(axisNineResult.handDiffWeakness.f).length, 2);
+  assert.equal(Object.keys(axisNineResult.handDiffWeakness.d).length, 2);
+
+  const parentNine = handDiffSupplySetup();
+  for (let i = 9; i < 30; i += 1) delete parentNine.scores.scores[`tx${i}`].DP_ANO.p;
+  const parentNineResult = personaFor(chartsFromGridRows(parentNine.rows, parentNine.meta), parentNine.R);
+  assert.equal(Object.hasOwn(parentNineResult, 'handDiffWeakness'), false);
+
+  const parentNonfinite = handDiffSupplySetup();
+  parentNonfinite.entries.forEach((entry) => { entry.residual = Number.MAX_VALUE; });
+  const parentNonfiniteResult = personaFor(chartsFromGridRows(parentNonfinite.rows, parentNonfinite.meta), parentNonfinite.R);
+  assert.equal(Object.hasOwn(parentNonfiniteResult, 'handDiffWeakness'), false);
+
+  const axisNonfinite = handDiffSupplySetup();
+  axisNonfinite.entries.forEach((entry, i) => { entry.residual = i % 2 === 0 ? -1e308 : 1e308; });
+  const positives = axisNonfinite.entries.filter((_entry, i) => i % 2 === 1);
+  const nonfiniteId = '0101';
+  for (const entry of positives.slice(0, 10)) axisNonfinite.scores.scores[entry.chartId.split('|')[0]].DP_ANO.f = { [nonfiniteId]: 80 };
+  axisNonfinite.R.popmean = { axes: { handDiff: { f: { [nonfiniteId]: { rel: 0.75, n: 30 } }, d: {} } } };
+  const axisNonfiniteResult = personaFor(chartsFromGridRows(axisNonfinite.rows, axisNonfinite.meta), axisNonfinite.R);
+  assert.equal(Object.hasOwn(axisNonfiniteResult.handDiffWeakness.f, nonfiniteId), false);
+});
+
+test('C1 배치 변환 후 profile 값만 소비하고 실패·누락·부모 부재·빈 축은 계약대로 처리하며 원본을 보존한다', () => {
+  const arranged = handDiffSupplySetup({ arrange: 7 });
+  for (const layer of ['f', 'd']) {
+    const ids = new Set();
+    for (const entry of arranged.entries) {
+      const songId = entry.chartId.split('|')[0];
+      const scoreId = Object.keys(arranged.scores.scores[songId].DP_ANO[layer])[0];
+      ids.add(transformHandDiffId(scoreId, 7, layer, arranged.scores._meta.mirrorDetails));
+    }
+    arranged.R.popmean.axes.handDiff[layer] = Object.fromEntries([...ids].map((id) => [id, { rel: 0.75, n: 30 }]));
+  }
+  const originalEntries = JSON.stringify(arranged.entries);
+  const originalScores = JSON.stringify(arranged.scores);
+  const result = personaFor(chartsFromGridRows(arranged.rows, arranged.meta), arranged.R);
+  const profile = arranged.calls.profiles[0];
+  for (const layer of ['f', 'd']) {
+    for (const [id, value] of Object.entries(result.handDiffWeakness[layer])) {
+      assert.deepEqual(value, { d: profile.handDiff[layer][id].mean - profile.handDiff.p.mean, n: profile.handDiff[layer][id].n });
+    }
+  }
+  assert.equal(JSON.stringify(arranged.entries), originalEntries);
+  assert.equal(JSON.stringify(arranged.scores), originalScores);
+
+  const missingPopmean = handDiffSupplySetup({ popmean: false });
+  assert.equal(Object.hasOwn(personaFor(chartsFromGridRows(missingPopmean.rows, missingPopmean.meta), missingPopmean.R), 'handDiffWeakness'), false);
+  const noParent = handDiffSupplySetup();
+  for (const record of Object.values(noParent.scores.scores)) delete record.DP_ANO.p;
+  assert.equal(Object.hasOwn(personaFor(chartsFromGridRows(noParent.rows, noParent.meta), noParent.R), 'handDiffWeakness'), false);
+  const emptyAxes = handDiffSupplySetup();
+  emptyAxes.R.popmean.axes.handDiff = { f: {}, d: {} };
+  assert.deepEqual(personaFor(chartsFromGridRows(emptyAxes.rows, emptyAxes.meta), emptyAxes.R).handDiffWeakness, {
+    scoreVersion: 'handdiff-score-v1', measurementVersion: 'handdiff-residual-v2', f: {}, d: {},
+  });
+  const invalidResource = handDiffSupplySetup();
+  invalidResource.R.handDiffResource = { ok: true, data: { _meta: { scoreVersion: 'invalid' } } };
+  assert.equal(Object.hasOwn(personaFor(chartsFromGridRows(invalidResource.rows, invalidResource.meta), invalidResource.R), 'handDiffWeakness'), false);
+  const missingResource = handDiffSupplySetup();
+  delete missingResource.R.handDiffResource;
+  assert.equal(Object.hasOwn(personaFor(chartsFromGridRows(missingResource.rows, missingResource.meta), missingResource.R), 'handDiffWeakness'), false);
+  const unregistered = handDiffSupplySetup();
+  unregistered.entries[0].chartId = 'unregistered|DP_ANO';
+  const unregisteredBefore = JSON.stringify(unregistered.entries);
+  assert.equal(Object.hasOwn(personaFor(chartsFromGridRows(unregistered.rows, unregistered.meta), unregistered.R), 'handDiffWeakness'), false);
+  assert.equal(JSON.stringify(unregistered.entries), unregisteredBefore);
+});
+
+test('C1 JSON 결과에는 허용된 요약값만 직렬화하고 원본 엔트리·잔차·부모·rel을 노출하지 않아야 실패한다', () => {
+  const { rows, meta, R, entries, scores } = handDiffSupplySetup();
+  const result = personaFor(chartsFromGridRows(rows, meta), R);
+  const decoded = JSON.parse(JSON.stringify(result));
+  const json = JSON.stringify(decoded.handDiffWeakness);
+  assert.deepEqual(Object.keys(decoded.handDiffWeakness).sort(), ['d', 'f', 'measurementVersion', 'scoreVersion']);
+  assert.deepEqual(Object.keys(decoded.handDiffWeakness.f['0101']).sort(), ['d', 'n']);
+  assert.deepEqual(Object.keys(decoded.handDiffWeakness.d['0201']).sort(), ['d', 'n']);
+  for (const forbidden of ['entries', 'residual', 'parent', 'rel', 'mean', 'scores', 'chartId']) {
+    assert.equal(json.includes(`"${forbidden}"`), false, forbidden);
+  }
+  assert.equal(json.includes(JSON.stringify(entries)), false);
+  assert.equal(json.includes(JSON.stringify(scores.scores)), false);
 });
 
 test('DP 나선계단 네 축의 점수 및 표본 경계', () => {

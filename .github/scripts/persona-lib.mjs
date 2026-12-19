@@ -1062,6 +1062,34 @@ export function personaFor(allCharts, R, userRow = null) {
     }),
   };
   if (P.patternAxes !== undefined) result.patternAxes = P.patternAxes;
+  const handDiffWeakness = handDiffWeaknessForProfile(profile, R, handDiffResult);
+  if (handDiffWeakness) result.handDiffWeakness = handDiffWeakness;
+  return result;
+}
+
+function handDiffWeaknessForProfile(profile, R, handDiffResult) {
+  const scoreData = R?.handDiffResource?.data;
+  const measurementVersion = profile?.handDiffVersion || R?.handDiffMeasurementVersion || HANDDIFF_MEASUREMENT_VERSION;
+  const parent = profile?.handDiff?.p;
+  const population = R?.popmean?.axes?.handDiff;
+  if (!handDiffResult?.calculated || !scoreData || typeof scoreData._meta?.scoreVersion !== 'string'
+    || !population || typeof population !== 'object'
+    || !Number.isFinite(parent?.mean) || typeof parent?.n !== 'number' || !Number.isFinite(parent.n) || parent.n < 10) return null;
+
+  const result = { scoreVersion: scoreData._meta.scoreVersion, measurementVersion, f: {}, d: {} };
+  for (const layer of ['f', 'd']) {
+    const layerMeans = profile.handDiff[layer];
+    const layerPopulation = population?.[layer];
+    if (!layerMeans || typeof layerMeans !== 'object' || !layerPopulation || typeof layerPopulation !== 'object') continue;
+    for (const [id, axis] of Object.entries(layerMeans)) {
+      const popAxis = layerPopulation[id];
+      if (!Number.isFinite(axis?.mean) || typeof axis?.n !== 'number' || !Number.isFinite(axis.n) || axis.n < 10
+        || typeof popAxis?.rel !== 'number' || !Number.isFinite(popAxis.rel) || popAxis.rel < 0.5 || popAxis.rel > 1
+        || typeof popAxis.n !== 'number' || !Number.isFinite(popAxis.n) || popAxis.n < 30) continue;
+      const difference = axis.mean - parent.mean;
+      if (Number.isFinite(difference)) result[layer][id] = { d: difference, n: axis.n };
+    }
+  }
   return result;
 }
 
