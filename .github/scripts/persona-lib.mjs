@@ -127,48 +127,70 @@ export function handDiffForEntries(entries, scoreData) {
     if (!chart) {
       const record = validated.failedKeys.has(chartId) ? null : scoreData.scores[songId]?.[chartKey] || null;
       if (!record && !validated.failedKeys.has(chartId)) unregisteredCharts.add(chartId);
-      chart = { entries: [], stages: new Set(), record, arrange };
+      chart = { arrangements: new Map(), record };
       charts.set(chartId, chart);
-    } else if (chart.arrange !== arrange) return { calculated: false, reason: 'duplicate_chart' };
+    }
+    let arrangement = chart.arrangements.get(arrange);
+    if (!arrangement) {
+      arrangement = { entries: [], stages: new Set() };
+      chart.arrangements.set(arrange, arrangement);
+    }
     const stage = entry.stage == null ? null : entry.stage;
     if (stage !== null && !['ec', 'hc', 'exh'].includes(stage)) return { calculated: false, reason: 'entry_invalid' };
     const stageKey = stage === null ? '' : stage;
-    if (chart.stages.has(stageKey)) return { calculated: false, reason: 'duplicate_chart' };
-    chart.stages.add(stageKey);
-    chart.entries.push(entry);
+    if (arrangement.stages.has(stageKey)) return { calculated: false, reason: 'duplicate_chart' };
+    arrangement.stages.add(stageKey);
+    arrangement.entries.push(entry);
   }
   if (!charts.size) return { calculated: false, reason: 'no_valid_residuals' };
-  const totalEntries = [...charts.values()].reduce((sum, chart) => sum + chart.entries.length, 0);
-  const meanResidual = [...charts.values()].reduce((sum, chart) => sum + chart.entries.reduce((entrySum, entry) => entrySum + entry.residual, 0), 0) / totalEntries;
+  const arrangeWeights = entryArrangeWeights(entries);
+  const totalEntries = [...charts.values()].reduce((sum, chart) => sum + [...chart.arrangements.values()].reduce((s, a) => s + a.entries.reduce((t, entry) => t + arrangeWeights.get(entry), 0), 0), 0);
+  const meanResidual = [...charts.values()].reduce((sum, chart) => sum + [...chart.arrangements.values()].reduce((s, a) => s + a.entries.reduce((t, entry) => t + entry.residual * arrangeWeights.get(entry), 0), 0), 0) / totalEntries;   // HEAD 와 같은 채보별 합산 순서(무가중 입력 바이트 동일)
   const axes = { p: new Map(), f: new Map(), d: new Map() };
   for (const chart of charts.values()) {
     if (!chart.record) continue;
-    const add = (layer, id, score) => {
+    const add = (layer, id, score, arrange, arrangement) => {
       if (score < 40) return;
-      const transformedId = layer === 'p' ? 'p' : transformHandDiffId(id, chart.arrange, layer, validated.mirrorDetails);
-      const aggregate = axes[layer].get(transformedId) || { weighted: 0, weightSum: 0, n: 0 };
+      const transformedId = layer === 'p' ? 'p' : transformHandDiffId(id, arrange, layer, validated.mirrorDetails);
+      const aggregate = axes[layer].get(transformedId) || { weighted: 0, weightSum: 0, charts: new Set() };
       const weight = score / 100;
-      for (const entry of chart.entries) {
-        aggregate.weighted += weight * entry.residual;
-        aggregate.weightSum += weight;
+      for (const entry of arrangement.entries) {
+        aggregate.weighted += weight * entry.residual * arrangeWeights.get(entry);
+        aggregate.weightSum += weight * arrangeWeights.get(entry);
+        aggregate.charts.add(entry.chartId);
       }
-      aggregate.n += 1;
       axes[layer].set(transformedId, aggregate);
     };
-    if (chart.record.p !== undefined) add('p', 'p', chart.record.p);
-    for (const [id, score] of Object.entries(chart.record.f || {})) add('f', id, score);
-    for (const [id, score] of Object.entries(chart.record.d || {})) add('d', id, score);
+    for (const [arrange, arrangement] of chart.arrangements) {
+      if (chart.record.p !== undefined) add('p', 'p', chart.record.p, arrange, arrangement);
+      for (const [id, score] of Object.entries(chart.record.f || {})) add('f', id, score, arrange, arrangement);
+      for (const [id, score] of Object.entries(chart.record.d || {})) add('d', id, score, arrange, arrangement);
+    }
   }
   const handDiff = {};
   for (const layer of ['p', 'f', 'd']) {
     for (const [id, aggregate] of axes[layer]) {
-      if (aggregate.n < 10) continue;
-      const value = { mean: aggregate.weighted / aggregate.weightSum - meanResidual, n: aggregate.n };
+      if (aggregate.charts.size < 10) continue;
+      const value = { mean: aggregate.weighted / aggregate.weightSum - meanResidual, n: aggregate.charts.size };
       if (layer === 'p') handDiff.p = value;
       else (handDiff[layer] ||= {})[id] = value;
     }
   }
   return { calculated: true, handDiff, ...(unregisteredCharts.size ? { unregisteredCharts: unregisteredCharts.size } : {}) };
+}
+
+function entryArrangeWeights(entries) {
+  const groups = new Map();
+  for (const entry of entries) {
+    const groupKey = JSON.stringify([entry?.chartId, entry?.stage == null ? '' : entry.stage]);
+    let arrangements = groups.get(groupKey);
+    if (!arrangements) groups.set(groupKey, arrangements = new Set());
+    arrangements.add(entry?.arrange == null ? 0 : entry.arrange);
+  }
+  return new Map(entries.map((entry) => {
+    const groupKey = JSON.stringify([entry?.chartId, entry?.stage == null ? '' : entry.stage]);
+    return [entry, 1 / groups.get(groupKey).size];
+  }));
 }
 
 // clearStar 정책은 ohSorryWeb/user/components/helpers.js:16 recBaseStarOf 및
@@ -954,8 +976,11 @@ export function personaFor(allCharts, R, userRow = null) {
     if (R.weaknessLib.FEATS.includes(k)) feats[k] = vec[k];
     else mirror[k] = vec[k];
   }
-  const resids = (vec.__entries || []).map((e) => e && e.residual).filter((v) => typeof v === 'number');
-  const overallResid = resids.length ? resids.reduce((a, b) => a + b, 0) / resids.length : null;
+  const analysisEntries = vec.__entries || [];
+  const analysisWeights = entryArrangeWeights(analysisEntries);
+  const resids = analysisEntries.filter((entry) => entry && typeof entry.residual === 'number');
+  const overallResidWeight = resids.reduce((sum, entry) => sum + analysisWeights.get(entry), 0);
+  const overallResid = overallResidWeight ? resids.reduce((sum, entry) => sum + entry.residual * analysisWeights.get(entry), 0) / overallResidWeight : null;
   // 배치 적성(36dim 미포함 내부값) — featScores 가중 잔차 + 본인 평균 중심화.
   //   HSTAIR 4축(chart-level) + 나선계단 2축(손별 _L/_R → max, 계약 외 EXTRA 필드. up=오른방향(1→7)/dn=왼방향).
   const LAYOUT_DEFS = [
@@ -1006,7 +1031,7 @@ export function personaFor(allCharts, R, userRow = null) {
     layoutProfile = [];
     for (const def of LAYOUT_DEFS) {
       let sumRW = 0, sumW = 0, n = 0;
-      for (const e of vec.__entries || []) {
+      for (const e of analysisEntries) {
         if (!e || typeof e.residual !== 'number' || !e.chartId) continue;
         const [sid, cn] = e.chartId.split('|');
         let sc = R.featScores[sid] && R.featScores[sid][cn];
@@ -1015,7 +1040,8 @@ export function personaFor(allCharts, R, userRow = null) {
         const v = typeof raw === 'number' ? raw : 0;
         if (v < 40) continue;   // 해당 축이 유의미한 곡만(quantile 40+)
         const w = v / 100;
-        sumRW += e.residual * w; sumW += w; n++;
+        const entryWeight = analysisWeights.get(e);
+        sumRW += e.residual * w * entryWeight; sumW += w * entryWeight; n += entryWeight;
       }
       if (sumW <= 0 || n < 10) continue;
       layoutProfile.push({ key: def.key, label: def.label, mean: sumRW / sumW - overallResid, n });

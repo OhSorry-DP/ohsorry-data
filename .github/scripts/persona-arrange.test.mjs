@@ -151,6 +151,25 @@ test('layoutProfile은 entry.arrange로 변환된 손·나선 피처와 잔차 �
   assert.equal(JSON.stringify(R.featScores), before);
 });
 
+test('페르소나는 채보별 배치 잔차와 적격 표본을 1/K로 집계하고 grid를 보존한다', () => {
+  const { rows, meta } = fixture();
+  const originalGrid = JSON.stringify(rows);
+  const entries = rows.flatMap((row, i) => i < 10
+    ? [0, 1].map((arrange) => ({ chartId: `${row.textage_song_id}|DP_ANO`, residual: arrange * 2, arrange }))
+    : [{ chartId: `${row.textage_song_id}|DP_ANO`, residual: 0 }]);
+  const { R, calls } = resources({ NOTES: 0.25, __entries: entries });
+  for (const row of rows.slice(0, 10)) R.featScores[row.textage_song_id] = { DP_ANO: { HANDS_LHAND: 80, HANDS_RHAND: 80 } };
+
+  personaFor(chartsFromGridRows(rows, meta), R);
+
+  assert.equal(calls.profiles[0].overallResid, 1 / 3);
+  const layout = calls.profiles[0].layoutProfile.find(({ key }) => key === 'HANDS_LHAND');
+  assert.equal(layout.n, 10);
+  assert.ok(Math.abs(layout.mean - 2 / 3) < 1e-12);
+  assert.equal(JSON.stringify(rows), originalGrid);
+  assert.ok(rows.every((row) => !Object.hasOwn(row, 'arrange')));
+});
+
 function handDiffFixture(rows) {
   const mirrorDetails = Object.fromEntries(Array.from({ length: 64 }, (_, i) => {
     const id = String(i + 1).padStart(2, '0');
@@ -765,7 +784,7 @@ test('H6a3 엔트리 단위 잔차 누적과 고유 차트 수를 계산한다',
   assert.deepEqual(handDiffForEntries([
     { chartId: 's0|DP_NOR', residual: 1, arrange: 0 }, { chartId: 's0|DP_NOR', residual: 1, arrange: 0 },
   ], stageResource()), { calculated: false, reason: 'duplicate_chart' });
-  assert.deepEqual(handDiffForEntries([stageEntries[0], { ...stageEntries[1], arrange: 1 }], stageResource()), { calculated: false, reason: 'duplicate_chart' });
+  assert.deepEqual(handDiffForEntries([stageEntries[0], { ...stageEntries[1], arrange: 1 }], stageResource()), { calculated: true, handDiff: {} });
 
   const nineScores = {}, nineEntries = [];
   for (let i = 0; i < 9; i += 1) {
@@ -798,6 +817,48 @@ test('H6a3 엔트리 단위 잔차 누적과 고유 차트 수를 계산한다',
   const expectedMean = (5 * (0.5 * 0 + 0.5 * 2) + 5 * (0.5 * 0)) / (5 * 1 + 5 * 0.5) - 25 / 18;
   assert.equal(unequalResult.handDiff.p.n, 10);
   assert.ok(Math.abs(unequalResult.handDiff.p.mean - expectedMean) < 1e-12);
+});
+
+test('handDiff는 채보별 1/K 배치를 묶고 고유 채보 10개를 표본 기준으로 삼는다', () => {
+  const score = { p: 50, f: { '0106': 50 }, d: { '0106': 50 } };
+  const makeEntries = (chartCount) => Array.from({ length: chartCount }, (_, chartIndex) => {
+    const chartId = `multi${chartIndex}|DP_NOR`;
+    return Array.from({ length: 8 }, (_value, arrange) => ({ chartId, stage: 'ec', arrange, residual: 0 }));
+  }).flat();
+  const scores = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`multi${i}`, { DP_NOR: score }]));
+  const below = handDiffForEntries(makeEntries(9), handDiffResource(Object.fromEntries(
+    Array.from({ length: 9 }, (_, i) => [`multi${i}`, { DP_NOR: score }]),
+  )));
+  assert.deepEqual(below, { calculated: true, handDiff: {} });
+
+  const entries = [
+    ...makeEntries(10),
+    { chartId: 'unknown|DP_NOR', stage: 'ec', arrange: 0, residual: 8 },
+    { chartId: 'unknown|DP_NOR', stage: 'ec', arrange: 1, residual: 8 },
+  ];
+  const result = handDiffForEntries(entries, handDiffResource(scores));
+  assert.equal(result.unregisteredCharts, 1);
+  assert.equal(result.handDiff.p.n, 10);
+  assert.equal(result.handDiff.p.mean, -8 / 11);
+  for (const id of ['0106', '0601']) {
+    assert.equal(result.handDiff.f[id].n, 10);
+    assert.equal(result.handDiff.f[id].mean, -8 / 11);
+  }
+  for (const id of ['0106', '0601', '0206', '0701', '0107', '0602', '0207', '0702']) {
+    assert.equal(result.handDiff.d[id].n, 10);
+    assert.equal(result.handDiff.d[id].mean, -8 / 11);
+  }
+
+  const allMissing = handDiffForEntries([
+    { chartId: 'unknown|DP_NOR', stage: 'ec', arrange: 0, residual: 1 },
+    { chartId: 'unknown|DP_NOR', stage: 'ec', arrange: 1, residual: 2 },
+    { chartId: 'unknown|DP_NOR', stage: 'hc', arrange: 1, residual: 3 },
+  ], handDiffResource());
+  assert.deepEqual(allMissing, { calculated: true, handDiff: {}, unregisteredCharts: 1 });
+  assert.deepEqual(handDiffForEntries([
+    { chartId: 'multi0|DP_NOR', stage: 'ec', arrange: 0, residual: 1 },
+    { chartId: 'multi0|DP_NOR', stage: 'ec', arrange: 0, residual: 2 },
+  ], handDiffResource(scores)), { calculated: false, reason: 'duplicate_chart' });
 });
 
 test('DP 나선계단 네 축의 실제 배치와 공개 경계', () => {
