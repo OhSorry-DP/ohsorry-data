@@ -260,7 +260,7 @@ export function handDiffForEntries(entries, scoreData) {
   return { calculated: true, handDiff, ...(unregisteredCharts.size ? { unregisteredCharts: unregisteredCharts.size } : {}) };
 }
 
-function entryArrangeWeights(entries) {
+export function entryArrangeWeights(entries) {
   const groups = new Map();
   for (const entry of entries) {
     const groupKey = JSON.stringify([entry?.chartId, entry?.stage == null ? '' : entry.stage]);
