@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { calculateOfficialScores } from './official-score.mjs';
 import { historyInputs } from './persona-lib.mjs';
 import { pathToFileURL, fileURLToPath } from 'node:url';
-import { loadPersonaResources, attachArrange, chartsFromGridRows, loadPlaysDocument, personaFor, spChartsFromGridRows, spPersonaFor, reachNpsFor, spReachNpsFor, logHandDiffSummary } from './persona-lib.mjs';
+import { loadPersonaResources, attachArrange, chartsFromGridRows, createSongMaster, loadPlaysDocument, personaFor, spChartsFromGridRows, spPersonaFor, reachNpsFor, spReachNpsFor, logHandDiffSummary } from './persona-lib.mjs';
 import { getText } from './r2-client.mjs';
 import { s3R2Client, conditionalR2Client } from './r2-client.mjs';
 import { histGuardEnabled, publishHistWithLease, acquireHistLease, assertHistLease, releaseHistLease, mergeHistUser, mergeHistPending, mergeSlowUser, publishBest, isEdgeSkeletonUser } from './dump-fast-publish.mjs';
@@ -177,7 +177,7 @@ export async function dumpUser(id, personaRes, opts = {}) {
           const songsSource = await r2.read('songs.json');
           if (!songsSource) throw new Error('INF DP 분석 자원 누락: songs.json');
           let songMaster;
-          try { songMaster = JSON.parse((songsSource.bytes ?? songsSource.body).toString('utf8')); }
+          try { songMaster = createSongMaster(JSON.parse((songsSource.bytes ?? songsSource.body).toString('utf8')), personaRes.textageMeta); }
           catch (error) { throw new Error('INF DP 분석 자원 손상: songs.json', { cause: error }); }
           if (!Array.isArray(songMaster)) throw new Error('INF DP 분석 자원 계약 위반: songs.json');
           analysisOpts = { iidxId: id, songMaster, patternsMap: personaRes.patternsMap, normFn: personaRes.norm };

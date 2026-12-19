@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mergeScoreHistory } from './score-history.mjs';
-import { historyInputs } from './persona-lib.mjs';
-import { updateSinglePersona, historyPersonaFields, guardedSlowUserPut, runHistoryBatch } from './r2-repersona.mjs';
+import { createSongMaster, historyInputs } from './persona-lib.mjs';
+import { personaFields, updateSinglePersona, historyPersonaFields, guardedSlowUserPut, runHistoryBatch } from './r2-repersona.mjs';
 
 const id = '12345678';
 const h34 = [101, 3, 6, 1800, 34, '2026-10-21T01:02:03.123456+00:00', '2026-10-21', 1, 20, 1000];
@@ -77,6 +77,27 @@ test('공식 계산은 병합 hist grid의 늦은 33 EX와 lamp를 사용하고 
   assert.deepEqual(fields.persona, { from: 'hist' });
   assert.deepEqual(fields.reachNps, { count: 1 });
   assert.deepEqual(data.dp, [{ old: 'dp' }]);
+});
+
+test('단일 grid와 history persona 경로는 같은 grid·plays·songMaster를 personaFor에 전달한다', () => {
+  const plays = [{ timestamp: '2026-10-22T01:02:03Z', song_id: '101', title: 'TEST', difficulty: 'DPA', notes: '1000',
+    ex_score: '1800', pgreat: '900', great: '0', miss_count: '20', clear_lamp: '6', dj_rate_pct: '90', dj_rank: 'A',
+    judge_16: '900 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0', settings_p1_11: '0 0 0 0 0 0 0 0 0 0 0',
+    settings_p2_11: '', battle_flag: '0', gauge_p1_w77: '', gauge_p2_w78: '', source: 'playdata' }];
+  const grid = historyInputs(id, [h34, late33], [song], [], { textageMeta: meta }).dpCharts;
+  const analysisOpts = { iidxId: 'INF123', songMaster: createSongMaster([song], meta), patternsMap: {}, normFn: value => value };
+  const seen = [];
+  const personaFor = (...args) => { seen.push(args); return { chartCount: args[0].length, playCount: args[3].length }; };
+  const singleEngine = { attachArrange: rows => rows, chartsFromGridRows: () => grid, spChartsFromGridRows: () => [],
+    personaFor, spPersonaFor: () => null };
+  const single = personaFields({ user: { iidx_id: 'INF123' }, dp: [], sp: [] }, { textageMeta: meta },
+    new Map([[song.song_id, song]]), [], singleEngine, grid, plays, analysisOpts);
+  const historyEngine = { historyInputs, personaFor, spPersonaFor: () => null, reachNpsFor: () => null };
+  const history = historyPersonaFields('INF123', baseData(), [h34, late33], [song], [], officialResources(), historyEngine, plays, analysisOpts);
+  assert.deepEqual(seen[0][0], seen[1][0]);
+  assert.deepEqual(seen[0][3], seen[1][3]);
+  assert.deepEqual(seen[0][4], seen[1][4]);
+  assert.deepEqual(single.persona, history.persona);
 });
 
 test('첫 412 후 user와 hist를 재읽고 새 user 원본과 1950 hist로 재계산한다', async () => {

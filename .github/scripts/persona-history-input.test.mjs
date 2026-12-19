@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { historyInputs, loadPersonaResources, chartsFromGridRows, chartsFromPlays, personaFor, validatePlaysDocument } from './persona-lib.mjs';
+import { historyInputs, loadPersonaResources, chartsFromGridRows, chartsFromPlays, createSongMaster, personaFor, validatePlaysDocument } from './persona-lib.mjs';
 import { mergeScoreHistory } from './score-history.mjs';
 import { validatePlaysDocument as validateWebPlaysDocument } from '../../../ohSorryWeb/functions/api/me/plays.js';
 
@@ -94,6 +94,15 @@ test('기본 로더 모드 시그니처와 기존 차트 변환은 호환된다'
   assert.equal(loadPersonaResources.length, 0);
 });
 
+test('운영 songs.json 행에 textage-meta의 다섯 DP 노트 수를 결합한다', () => {
+  const operationalSongs = [{ song_id: 101, title: 'TEST', ac: true, legen: false, textage_song_id: 'test', series_no: 34 }];
+  const master = createSongMaster(operationalSongs, { songs: { test: { notes: { DB: 101, DN: 201, DH: 301, DA: 401, DX: 501 } } } });
+  assert.deepEqual(master, [{ ...operationalSongs[0], charts: {
+    DPB: { notes: 101 }, DPN: { notes: 201 }, DPH: { notes: 301 }, DPA: { notes: 401 }, DPL: { notes: 501 },
+  } }]);
+  assert.throws(() => createSongMaster(operationalSongs, {}), /textage-meta songs/);
+});
+
 const playRow = () => ({
   timestamp: '2026-10-22T01:02:03.123456Z', song_id: '101', title: 'TEST', difficulty: 'DPA', notes: '1000',
   ex_score: '1800', pgreat: '900', great: '0', miss_count: '20', clear_lamp: '6', dj_rate_pct: '90.00', dj_rank: 'A',
@@ -160,10 +169,12 @@ test('빈 plays persona 직렬화는 기존 인자 경로와 바이트가 같다
 test('실제 Rating 엔진은 grid·FLIP·최고 동일 배치를 보존하고 101·1000번째 play를 변환한다', () => {
   const require = createRequire(import.meta.url);
   const weaknessLib = require('../../../ohSorryRating/modules/calcWeakness.js');
-  const songMaster = [], patternsMap = {}, plays = [];
+  const songsById = [], patternsMap = {}, plays = [];
+  const metaSongs = {};
   for (let i = 0; i < 1000; i += 1) {
     const title = `TEST ${i}`; const textageId = `test${i}`;
-    songMaster.push({ title, textage_song_id: textageId, charts: { DPA: { notes: 10 } } });
+    songsById.push({ song_id: i + 1, title, textage_song_id: textageId, ac: true, legen: false, series_no: 34 });
+    metaSongs[textageId] = { notes: { DA: 10 } };
     patternsMap[textageId] = { title, c: { DP_ANO: {} } };
     const row = {
       timestamp: `2026-10-22T01:${String(Math.floor(i / 60)).padStart(2, '0')}:${String(i % 60).padStart(2, '0')}Z`,
@@ -175,6 +186,7 @@ test('실제 Rating 엔진은 grid·FLIP·최고 동일 배치를 보존하고 1
     };
     plays.push(row);
   }
+  const songMaster = createSongMaster(songsById, { songs: metaSongs });
   const first = plays[0];
   const duplicate = { ...first, timestamp: '2026-10-23T00:00:00Z', ex_score: '20', pgreat: '10', judge_16: '10 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0', settings_p1_11: '0 0 0 1 0 0 0 0 0 0 0' };
   const lowerDuplicate = { ...duplicate, timestamp: '2026-10-22T23:00:00Z', ex_score: '18', pgreat: '9', judge_16: '9 0 1 0 0 0 0 0 0 0 0 0 0 0 0 0' };
@@ -186,8 +198,11 @@ test('실제 Rating 엔진은 grid·FLIP·최고 동일 배치를 보존하고 1
     { settings_p1_11: '0 0 6 0 0 0 0 0 0 0 0' },
     { judge_16: '0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0' },
     { judge_16: '' },
+    { notes: '11' },
   ].map((patch, index) => ({ ...plays[3], ...patch, timestamp: `2026-10-24T00:00:0${index}Z` }));
   plays.push(...rejected);
+  const assist = { ...plays[3], timestamp: '2026-10-24T00:00:10Z', settings_p1_11: '0 0 1 0 0 0 0 0 0 0 0' };
+  plays.push(assist);
   const grid = [{ title: 'TEST 0', textageSongId: 'test0', diff: 'ANOTHER', exScore: 12, noteCount: 10, lamp: 6, lampNum: 6 }];
   const before = structuredClone(grid);
   const opts = { iidxId: 'INF123', songMaster, patternsMap, normFn: (s) => String(s).toLowerCase() };
@@ -202,5 +217,11 @@ test('실제 Rating 엔진은 grid·FLIP·최고 동일 배치를 보존하고 1
   assert.ok(converted.some((row) => row.title === 'TEST 1' && row.lampNum === 4));
   assert.ok(converted.some((row) => row.title === 'TEST 2' && row.lampNum === 0 && row.exScore === 0));
   assert.equal(converted.find((row) => row.title === 'TEST 3')?.timestamp, '2026-10-22T01:00:03Z');
+  assert.ok(converted.some((row) => row.timestamp === assist.timestamp));
   assert.ok(rejected.every(({ timestamp }) => !converted.some((row) => row.timestamp === timestamp)));
+  const missingPatterns = { ...patternsMap, test0: { title: 'TEST 0', c: {} } };
+  assert.throws(() => chartsFromPlays(grid, [first], { ...opts, patternsMap: missingPatterns }, weaknessLib), /분석 자원 누락/);
+  const missingNotes = songMaster.map((song) => song.title === 'TEST 0' ? { ...song, charts: {} } : song);
+  assert.throws(() => chartsFromPlays(grid, [first], { ...opts, songMaster: missingNotes }, weaknessLib), /분석 자원 누락/);
+  assert.throws(() => chartsFromPlays(grid, [first], { ...opts, songMaster: [] }, weaknessLib), /곡 식별 모호/);
 });

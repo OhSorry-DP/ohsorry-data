@@ -19,6 +19,7 @@ import { calculateOfficialScores } from './official-score.mjs';
 import { mergeScoreHistory } from './score-history.mjs';
 import { mergeSlowUser, histGuardEnabled } from './dump-fast-publish.mjs';
 import { s3R2Client } from './r2-client.mjs';
+import { createSongMaster, loadPlaysDocument } from './persona-lib.mjs';
 
 const validId = (value) => /^[A-Za-z0-9]+$/.test(String(value || ''));
 const lightGuardOn = () => process.env.FAST_DUMP_LIGHT_GUARD === '1';
@@ -218,7 +219,7 @@ export async function runSpOnlyBatch({ ids, client, R, engine, songs, dry = fals
   return results;
 }
 
-export function personaFields(data, R, songById, arrange, engine, dpCharts) {
+export function personaFields(data, R, songById, arrange, engine, dpCharts, plays = [], analysisOpts = null) {
   const rowsOf = (rows) => (rows || []).map(row => {
     const song = songById.get(row.song_id);
     return song ? { ...row, title: song.title, textage_song_id: song.textage_song_id } : null;
@@ -227,7 +228,7 @@ export function personaFields(data, R, songById, arrange, engine, dpCharts) {
   const spCharts = engine.spChartsFromGridRows(rowsOf(data.sp), R.textageMeta);
   const spNps = typeof engine.spReachNpsFor === 'function' ? engine.spReachNpsFor(spCharts, R) : null;
   return {
-    persona: engine.personaFor(dpCharts, R, data.user),
+    persona: engine.personaFor(dpCharts, R, data.user, plays, analysisOpts),
     spPersona: engine.spPersonaFor(spCharts, R),
     ...(spNps?.ok ? { spReachNps: spNps.value } : {}),
   };
@@ -244,14 +245,14 @@ function populationNormError(mismatches) {
   return new Error(`population-norm.json input mismatch: ${mismatches.join(', ')}`);
 }
 
-export function historyPersonaFields(id, data, histRows, songs, arrange, R, engine) {
+export function historyPersonaFields(id, data, histRows, songs, arrange, R, engine, plays = [], analysisOpts = null) {
   const { historyInputs, personaFor, spPersonaFor, reachNpsFor, spReachNpsFor } = engine;
   const inputs = historyInputs(id, histRows, songs, arrange, R);
   const official = calculateOfficialScores({ id, inputs, R, previousUser: data.user, previousOsPattern: data.osPattern });
   const user = { ...data.user, ...official.userFields };
   const spNps = typeof spReachNpsFor === 'function' ? spReachNpsFor(inputs.spCharts, R) : null;
   return {
-    persona: personaFor(inputs.dpCharts, R, user),
+    persona: personaFor(inputs.dpCharts, R, user, plays, analysisOpts),
     spPersona: spPersonaFor(inputs.spCharts, R),
     ...(spNps?.ok ? { spReachNps: spNps.value } : {}),
     reachNps: reachNpsFor(inputs.dpCharts, R),
@@ -275,7 +276,10 @@ export async function runHistoryBatch({ ids, client, R, songs, engine, arrangeFo
         const result = await updateSinglePersona(id, { client, official: true, dry, s3,
           calculate: async (data, { histRows }) => {
             const arrange = firstArrange === undefined ? (firstArrange = await arrangeFor(id)) : await arrangeFor(id);
-            return historyPersonaFields(id, data, histRows, songs, arrange, R, engine);
+            const loaded = await loadPlaysDocument(id, client);
+            const songMaster = loaded.plays.length ? createSongMaster(songs, R.textageMeta) : null;
+            const analysisOpts = loaded.plays.length ? { iidxId: id, songMaster, patternsMap: R.patternsMap, normFn: R.norm } : null;
+            return historyPersonaFields(id, data, histRows, songs, arrange, R, engine, loaded.plays, analysisOpts);
           } });
         results[index] = { id, ...result };
       } catch (error) { results[index] = { id, error }; }
@@ -304,7 +308,10 @@ async function runSingle(id) {
         if (!songsSource) throw new Error('R2 songs.json missing');
         const songs = JSON.parse(songsSource.body);
         if (!Array.isArray(songs)) throw new TypeError('R2 songs.json must be an array');
-        return historyPersonaFields(id, data, histRows, songs, arrange, R, engine);
+        const loaded = await loadPlaysDocument(id, client);
+        const songMaster = loaded.plays.length ? createSongMaster(songs, R.textageMeta) : null;
+        const analysisOpts = loaded.plays.length ? { iidxId: id, songMaster, patternsMap: R.patternsMap, normFn: R.norm } : null;
+        return historyPersonaFields(id, data, histRows, songs, arrange, R, engine, loaded.plays, analysisOpts);
       } });
     engine.logHandDiffSummary(R);
     return result;
@@ -314,8 +321,13 @@ async function runSingle(id) {
   const songById = new Map(JSON.parse(songs.body).map(song => [song.song_id, song]));
   let attempt = 0;
   const result = await updateSinglePersona(id, { client,
-    calculate: async data => personaFields(data, R, songById,
-      attempt++ === 0 ? arrange : await fetchDpArrange(id), engine) });
+    calculate: async data => {
+      const loaded = await loadPlaysDocument(id, client);
+      const songMaster = loaded.plays.length ? createSongMaster([...songById.values()], R.textageMeta) : null;
+      const analysisOpts = loaded.plays.length ? { iidxId: id, songMaster, patternsMap: R.patternsMap, normFn: R.norm } : null;
+      return personaFields(data, R, songById, attempt++ === 0 ? arrange : await fetchDpArrange(id), engine,
+        undefined, loaded.plays, analysisOpts);
+    } });
   engine.logHandDiffSummary(R);
   return result;
 }
@@ -433,7 +445,7 @@ export async function main(args = process.argv.slice(2), deps = {}) {
       return r;
     }
   }
-  async function r2GetText(key) {
+  async function r2GetText(key, { strict = false } = {}) {
     if (useRest) {
       const r = await restFetch(key, { method: 'GET' });
       if (r.status === 404) return null;
@@ -442,7 +454,13 @@ export async function main(args = process.argv.slice(2), deps = {}) {
     }
     const f = path.join(TMP, key.replace(/[/\\]/g, '_'));
     try { wrangler(['r2', 'object', 'get', `${BUCKET}/${key}`, `--file=${f}`, '--remote']); }
-    catch { return null; }
+    catch (error) {
+      if (strict) {
+        const detail = `${error?.message || ''} ${error?.stderr || ''} ${error?.stdout || ''}`;
+        if (!/(?:\b404\b|not found|does not exist|no such object)/i.test(detail)) throw error;
+      }
+      return null;
+    }
     return fs.readFileSync(f, 'utf8');
   }
   async function r2PutText(key, text) {
@@ -555,8 +573,15 @@ export async function main(args = process.argv.slice(2), deps = {}) {
     const before = snap();
     try {
       const dpCharts = chartsFromGridRows(attachArrange(rowsOf(data.dp), arrangeByUser.get(String(id)) || []), R.textageMeta);
+      const loaded = await loadPlaysDocument(String(id), { read: async (playKey) => {
+        const body = await r2GetText(playKey, { strict: true });
+        return body === null ? null : { body };
+      } });
+      const songMaster = loaded.plays.length ? createSongMaster([...songById.values()], R.textageMeta) : null;
+      const analysisOpts = loaded.plays.length ? { iidxId: String(id), songMaster, patternsMap: R.patternsMap, normFn: R.norm } : null;
       const fields = personaFields(data, R, songById, arrangeByUser.get(String(id)) || [],
-        { attachArrange, chartsFromGridRows, personaFor, spChartsFromGridRows, spPersonaFor, spReachNpsFor }, dpCharts);
+        { attachArrange, chartsFromGridRows, personaFor, spChartsFromGridRows, spPersonaFor, spReachNpsFor }, dpCharts,
+        loaded.plays, analysisOpts);
       data.persona = fields.persona;
       if (data.persona) dpOk++;
       // 도달 NPS — dump-user 와 같은 helper·같은 차트 배열로 재산출해 값을 일치시킨다(nps-reach.md §8.1).
