@@ -131,6 +131,15 @@ https://data.iidx.in/version.json
 
 ## 변경 이력
 
+### 2026-12-24 — DP 성향 7축 인구 통계 추가
+
+- 변경: DP 페르소나의 DELAY·ZURE·GACHI·DOUBLE_TRILL·DENIM·CN_MULTI·CN_OFFSET이 null이던 원인은 비교용 인구 평균·표준편차가 없어서였다. 12-19에 396명으로 계산한 후보에서 7축(축별 n 232~307)과 `lay.patternDev`(n 1904)만 병합했다. 다른 통계는 그대로다.
+- 변경 파일: `persona-popmean.json`.
+- 검증: 시험 607/607 통과. 48명 모의 계산에서 30명은 7축 전부, 6명은 일부 표시, 12명은 기록 부족으로 표시 없음. 「패턴 성향」 줄과 관련 태그만 추가되고 다른 본문 변화는 0.
+- 커밋: `9df6b513d`.
+- 배포 상태: 로컬 커밋 완료 · push·재계산 전.
+- 남은 것: 사용자 확인 후 push와 DP repersona, 운영 확인.
+
 ### 2026-12-20 — INF DP plays의 페르소나·uvec·코치 사전 계산 반영
 
 - 변경: 페르소나 계산에 plays와 배치 가중을 공급하고 자원이 누락된 행만 제외한다. uvec에 `playsSig`, 상태에 `playsEtag`, 코치 사전 계산 index에 `plays_etag`를 기록한다. 서명 대조는 Web이 서명한 유저에만 적용한다.
