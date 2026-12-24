@@ -48,7 +48,7 @@ function featureRows(id, rows, style, R, previous) {
   return row;
 }
 
-export function calculateOfficialScores({ id, inputs, R, previousUser, previousOsPattern }) {
+export function calculateOfficialScores({ id, inputs, R, previousUser, previousOsPattern, includeOsPattern = true }) {
   if (!inputs || typeof inputs !== 'object') throw new TypeError('inputs is required');
   const user = previousUser && typeof previousUser === 'object' ? previousUser : null;
   const userFields = {};
@@ -113,11 +113,13 @@ export function calculateOfficialScores({ id, inputs, R, previousUser, previousO
   }
 
   const osPattern = Array.isArray(previousOsPattern) ? previousOsPattern.map((x) => ({ ...x })) : [];
-  for (const [style, rows] of [[1, inputs.dp], [0, inputs.sp]]) {
-    const row = featureRows(id, rows, style, R, osPattern);
-    if (!row) continue;
-    const index = osPattern.findIndex((x) => x?.play_style === style);
-    if (index < 0) osPattern.push(row); else osPattern[index] = row;
+  if (includeOsPattern) {
+    for (const [style, rows] of [[1, inputs.dp], [0, inputs.sp]]) {
+      const row = featureRows(id, rows, style, R, osPattern);
+      if (!row) continue;
+      const index = osPattern.findIndex((x) => x?.play_style === style);
+      if (index < 0) osPattern.push(row); else osPattern[index] = row;
+    }
   }
   if (!user) {
     for (const key of ['star', 'native_star', 'r_star', 'sp_cpi', 'sp_star', 'sp_r_star', 'sp_r_star_model_id', 'sp_r_star_formula_version']) {
