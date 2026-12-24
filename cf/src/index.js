@@ -40,6 +40,8 @@ const LIB_RE = /^lib\/[A-Za-z0-9._+-]+\.(js|css)$/;
 const DATA_RE = /^data\/[A-Za-z0-9._+-]+\.json$/;
 const CHART_GRAPH_RE = /^chart-graph\/[a-z0-9_]+\.json$/;
 const CHART_GRAPH_RUNS_RE = /^chart-graph\/[a-z0-9_]+\.dp_(?:beg|nor|hyp|ano|leg)\.runs\.json$/;
+// 노트별 채보 — `sp_beg_old` 는 옛 비기너 채보로 실제 게시 파일이 있다.
+const CHART_NOTES_RE = /^chart-notes\/[a-z0-9_]+\.(?:(?:sp|dp)_(?:beg|nor|hyp|ano|leg)|sp_beg_old)\.json$/;
 
 // 확장자별 content-type. 종전엔 전부 application/json 으로 내보냈는데, JSON 만 서빙할 때는
 //   맞았지만 lib/ 의 JS·CSS 까지 그렇게 내보내면 `<link rel=stylesheet>` 같은 소비처가 깨진다.
@@ -151,6 +153,7 @@ function keyOf(pathname) {
   if (DATA_RE.test(key)) return key;
   if (CHART_GRAPH_RE.test(key) && key !== 'chart-graph/manifest.json') return key;
   if (CHART_GRAPH_RUNS_RE.test(key)) return key;
+  if (CHART_NOTES_RE.test(key)) return key;
   return null;
 }
 
