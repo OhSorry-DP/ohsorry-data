@@ -1197,6 +1197,7 @@ var init_config = __esm({
       iidx_accounts: "accounts",
       iidx_snapshot: "snapshot",
       iidx_plays: "plays",
+      iidx_play_timeline: "plays",
       iidx_manual_upload: "manualUpload",
       iidx_update: "update",
       iidx_widgets: "widgets",
@@ -4459,6 +4460,23 @@ var init_charts = __esm({
   }
 });
 
+// services/inf-dp-analysis.js
+var init_inf_dp_analysis = __esm({
+  "services/inf-dp-analysis.js"() {
+  }
+});
+
+// services/weakness.js
+var init_weakness = __esm({
+  "services/weakness.js"() {
+    init_charts();
+    init_loaders();
+    init_user_profile();
+    init_inf_dp_analysis();
+    init_inf_dp_analysis();
+  }
+});
+
 // pages/grid-shelf.js
 init_i18n();
 init_ui_lang();
@@ -5088,6 +5106,15 @@ function buildSpList(gauge, universe, tierData, level, useFallback, adminUnion =
 init_charts();
 init_variants();
 init_helpers();
+
+// functions/_shared/coach-sp-inputs.js
+init_charts();
+init_weakness();
+init_service_status();
+init_loaders();
+init_helpers();
+
+// functions/_shared/coach-sp-shelf.js
 init_song_pipeline();
 init_service_status();
 var GROWTH_DIFFS = ["NORMAL", "HYPER", "ANOTHER", "LEGGENDARIA"];

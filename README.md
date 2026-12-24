@@ -131,6 +131,13 @@ https://data.iidx.in/version.json
 
 ## 변경 이력
 
+### 2026-12-25 — 프로필 성장 추이 저장
+
+- `user/{id}.json` 최상위에 `growth`(월별 DP·SP ★, 월간 램프 상승, 서열표 구간 첫 진입)를 추가했다. `r2-repersona.mjs --single` 이 persona 와 함께 저장한다. 전 유저 repersona 는 건드리지 않는다.
+- 마지막 점은 공식 ★ 과 같고, DP 의 과거 점은 공식 ★ 을 넘지 않는다. 계산이나 자료 조회가 실패하면 기존 growth 를 두고 persona 는 그대로 갱신한다.
+- 과거분은 `backfill-growth.mjs` 로 채운다. `--fetch` → `--dry` → `--write` 순서이고, `--write` 만 R2 에 쓴다. hist 원문과 user 문서가 계산 때와 같을 때만 조건부로 저장한다.
+- `growth-shelf.mjs` 는 ohSorryWeb 의 `npm run build:growth-shelf` 로 만드는 생성본이다. 손으로 고치지 않는다.
+
 ### 2026-12-25 — data Worker `chart-notes/` 공개
 
 - 노트별 채보(`chart-notes/<textage id>.<sp|dp>_<beg|nor|hyp|ano|leg>.json`, 옛 비기너 `sp_beg_old`)를 공개 GET/HEAD 로 허용. 열거 제한 미적용, 그 밖의 이름·중간 경로는 R2 조회 전 404.
