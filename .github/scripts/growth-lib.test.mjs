@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { appendGrowthPoint, aggregateGrowthMonths, findInitialLoad, replayGrowth, shelfRevision } from './growth-lib.mjs';
+import { advanceInitialStart, alignGrowthPoints, appendGrowthPoint, aggregateGrowthMonths, findInitialLoad, replayGrowth, shelfRevision } from './growth-lib.mjs';
 import { calculateOfficialScores } from './official-score.mjs';
 
 const row = (song, style, date, { version = 34, lamp = 2, ex = 1500, bp = 20, notes = 1000 } = {}) =>
@@ -22,6 +22,23 @@ test('append replaces same month, preserves equal-value months, and rejects reve
   assert.deepEqual(appendGrowthPoint({ points, month: 202602, values: [1, 2] }), [[202601, 1, 2], [202602, 1, 2]]);
   assert.throws(() => appendGrowthPoint({ points, month: 202512, values: [1, 2] }), RangeError);
   assert.equal(points.length, 2);
+});
+
+test('초기 적재 시작일은 빈 모드를 채우고 첫 대량 적재 28일 안에서만 뒤로 간다', () => {
+  const bulk = (from, count, style, date) => Array.from({ length: count }, (_, i) => row(from + i, style, date));
+  const early = [row(1, 1, 20260301), ...bulk(100, 200, 1, 20260601), ...bulk(400, 150, 1, 20260605), ...bulk(100, 120, 0, 20260605)];
+  assert.deepEqual(advanceInitialStart({ histRows: early, saved: [20260301, null] }), [20260605, 20260605]);
+  const late = [...early, row(900, 1, 20260801)];
+  assert.deepEqual(advanceInitialStart({ histRows: late, saved: [20260601, 20260605] }), [20260601, 20260605]);
+  assert.deepEqual(advanceInitialStart({ histRows: early, saved: [20260610, 20260605] }), [20260610, 20260605]);
+});
+
+test('공식 별점 맞춤은 DP 과거 상한과 마지막 값만, SP 마지막 값만 바꾸며 빈 모드는 만들지 않는다', () => {
+  const points = [[202601, 4, 8], [202602, 9, null], [202603, null, 6], [202604, 7, 10]];
+  const aligned = alignGrowthPoints({ points, star: 5, spStar: 11 });
+  assert.deepEqual(aligned, [[202601, 4, 8], [202602, 5, null], [202603, null, 6], [202604, 5, 11]]);
+  assert.deepEqual(points, [[202601, 4, 8], [202602, 9, null], [202603, null, 6], [202604, 7, 10]]);
+  assert.deepEqual(alignGrowthPoints({ points: [[202601, null, null]], star: 3, spStar: 4 }), [[202601, null, null]]);
 });
 
 test('replay is monthly, limits prefixes, carries previous fields, and stores two stars', () => {

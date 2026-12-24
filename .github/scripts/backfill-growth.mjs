@@ -4,7 +4,7 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { fork } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { GROWTH_FORMULA, INITIAL_LOAD_DEFAULTS, replayGrowth, findInitialLoad, dateNumber } from './growth-lib.mjs';
+import { GROWTH_FORMULA, INITIAL_LOAD_DEFAULTS, replayGrowth, findInitialLoad, dateNumber, alignGrowthPoints } from './growth-lib.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const URLS = {
@@ -29,7 +29,7 @@ const resourceFile = (dir, url) => path.join(dir, 'resources', `${digest(Buffer.
 const isId = id => typeof id === 'string' && /^[A-Za-z0-9]+$/.test(id);
 
 export function parseArgs(args) {
-  const out = { mode: 'dry', explicitMode: null, procs: 4, limit: Infinity };
+  const out = { mode: 'dry', explicitMode: null, procs: 4, limit: Infinity, writeConcurrency: 8 };
   const setMode = mode => { if (out.explicitMode && out.explicitMode !== mode) throw new Error('모드 옵션 충돌'); out.mode = mode; out.explicitMode = mode; };
   for (const arg of args) {
     if (arg === '--fetch') setMode('fetch');
@@ -39,6 +39,7 @@ export function parseArgs(args) {
     else if (arg.startsWith('--cache=')) out.cache = path.resolve(arg.slice(8));
     else if (arg.startsWith('--out=')) out.out = path.resolve(arg.slice(6));
     else if (arg.startsWith('--procs=')) out.procs = Number(arg.slice(8));
+    else if (arg.startsWith('--write-concurrency=')) out.writeConcurrency = Number(arg.slice(20));
     else if (arg.startsWith('--limit=')) out.limit = Number(arg.slice(8));
     else if (arg.startsWith('--only=')) out.only = [...new Set(arg.slice(7).split(',').filter(Boolean))];
     else if (arg.startsWith('--daily-check=')) out.dailyCheck = [...new Set(arg.slice(14).split(',').filter(Boolean))];
@@ -47,6 +48,7 @@ export function parseArgs(args) {
   if (!out.out && ['dry', 'summarize', 'write'].includes(out.mode)) throw new Error('--out=<폴더> 필요');
   if (['fetch', 'dry'].includes(out.mode) && !out.cache) throw new Error('--cache=<폴더> 필요');
   if (!Number.isSafeInteger(out.procs) || out.procs < 1) throw new Error('--procs는 양의 정수여야 함');
+  if (!Number.isSafeInteger(out.writeConcurrency) || out.writeConcurrency < 1) throw new Error('--write-concurrency는 양의 정수여야 함');
   if (out.limit !== Infinity && (!Number.isSafeInteger(out.limit) || out.limit < 0)) throw new Error('--limit은 0 이상의 정수여야 함');
   if (out.only?.some(id => !isId(id))) throw new Error('--only에 잘못된 ID 포함');
   if (out.dailyCheck?.some(id => !isId(id))) throw new Error('--daily-check에 잘못된 ID 포함');
@@ -265,7 +267,7 @@ async function childRun(message) {
     const userDoc = JSON.parse(userBytes.toString('utf8')), histRows = JSON.parse(histBytes.toString('utf8'));
     if (String(userDoc?.user?.iidx_id) !== id || !Array.isArray(histRows)) throw new Error('입력 사용자 정체성 또는 hist 형식 오류');
     const revision = digest(histBytes), sourceRevision = userDoc.histRevision ?? null;
-    result.revisionMismatch = sourceRevision !== revision;
+    result.revisionMismatch = sourceRevision != null && sourceRevision !== revision;
     const { R, ms: resourceInitMs } = await getChildResources(cache);
     result.resourceInitMs = resourceInitMs;
     result.maxRssKb = process.resourceUsage().maxRSS;
@@ -290,7 +292,8 @@ async function childRun(message) {
       return new Set(histRows.filter(row => row?.[7] === style && row?.[4] !== -10 && dateNumber(row?.[6] ?? row?.[5]) != null
         && (startDate == null || dateNumber(row?.[6] ?? row?.[5]) > startDate)).map(row => Math.floor(dateNumber(row?.[6] ?? row?.[5]) / 100))).size;
     });
-    result.status = 'ok'; result.growth = first.growth; result.initialData = [
+    const alignedGrowth = { ...first.growth, points: alignGrowthPoints({ points: first.growth.points, star: userDoc.user.star, spStar: userDoc.user.sp_star }) };
+    result.status = 'ok'; result.growth = alignedGrowth; result.initialData = [
       { id, start: first.initial.start, validMonthCounts: validMonthCounts(first.initial.start), onePointAfterInitial: validMonthCounts(first.initial.start).map(count => count === 1), details: first.initial.details.map((d, slot) => ({ ...d, startChanged: JSON.stringify(d.startDate) !== JSON.stringify(fixed.details[slot].startDate) })) },
       { id, start: fixed.start, validMonthCounts: validMonthCounts(fixed.start), onePointAfterInitial: validMonthCounts(fixed.start).map(count => count === 1), details: fixed.details.map((d, slot) => ({ ...d, startChanged: JSON.stringify(d.startDate) !== JSON.stringify(first.initial.details[slot].startDate) })) },
     ];
@@ -319,7 +322,7 @@ async function childRun(message) {
       });
       result.dailyCheck = { requested: true, calculationCount: dailyCount, comparisons };
     }
-    result.originalBytes = userBytes.length; result.growthDocumentBytes = jsonBytes({ ...userDoc, growth: first.growth }).length;
+    result.originalBytes = userBytes.length; result.growthDocumentBytes = jsonBytes({ ...userDoc, growth: alignedGrowth }).length;
     result.byteDelta = result.growthDocumentBytes - result.originalBytes;
     result.source = { histSha256: revision, userHistRevision: sourceRevision, revisionMatch: !result.revisionMismatch,
       identityMatch: String(userDoc.user.iidx_id) === id, official: Object.fromEntries(STAR_KEYS.map(key => [key, userDoc.user[key] ?? null])), existingGrowth: prior };
@@ -373,25 +376,45 @@ async function writeReport(options) {
   const report = JSON.parse(await fs.readFile(path.join(options.out, 'growth-report.json'), 'utf8'));
   const clientModule = await import('./r2-client.mjs');
   let client;
-  try { client = clientModule.conditionalR2Client({ account: process.env.CLOUDFLARE_ACCOUNT_ID, token: process.env.CLOUDFLARE_R2_TOKEN || process.env.CLOUDFLARE_API_TOKEN }); }
-  catch { for (const row of report.results) if (row.status === 'ok') row.write = 'auth-missing'; await fs.writeFile(path.join(options.out, 'growth-write-report.json'), JSON.stringify(report.results, null, 2)); return; }
-  for (const row of report.results) {
+  // Cloudflare API 제한은 계정 전체 공용이라 운영 업로드가 막히지 않게 초당 3건으로 묶는다.
+  const requestGate = clientModule.createRequestGate({ intervalMs: 334, recheckDefer: true });
+  try { client = clientModule.conditionalR2Client({ account: process.env.CLOUDFLARE_ACCOUNT_ID, token: process.env.CLOUDFLARE_R2_TOKEN || process.env.CLOUDFLARE_API_TOKEN, rawBytes: true, requestGate }); }
+  catch {
+    for (const row of report.results) if (row.status === 'ok') row.write = 'auth-missing';
+    const counts = summarizeWriteResults(report.results);
+    await fs.writeFile(path.join(options.out, 'growth-write-report.json'), JSON.stringify({ results: report.results, summary: counts }, null, 2));
+    console.log(`growth 저장 결과: ${JSON.stringify(counts)}`); process.exitCode = 1; return;
+  }
+  let next = 0;
+  const worker = async () => { while (next < report.results.length) {
+    const row = report.results[next++];
     if (row.status !== 'ok' || row.revisionMismatch) { row.write = row.revisionMismatch ? 'revision-mismatch' : 'not-success'; continue; }
     if (report.formula !== GROWTH_FORMULA || row.growth?.v !== 1 || row.growth?.formula !== GROWTH_FORMULA
       || row.growth?.rev !== row.source?.histSha256 || row.source?.identityMatch !== true) { row.write = 'report-validation-mismatch'; continue; }
     try {
+      const hist = await client.read(`hist/${row.id}.json`);
+      if (!hist) { row.write = 'hist-missing'; continue; }
+      if (digest(hist.bytes) !== row.growth.rev) { row.write = 'hist-mismatch'; continue; }
       const current = await client.read(`user/${row.id}.json`);
       if (!current) { row.write = 'latest-missing'; continue; }
       const latest = JSON.parse(current.body);
       const expected = row.source;
-      if (String(latest?.user?.iidx_id) !== row.id || latest.histRevision !== expected.userHistRevision || STAR_KEYS.some(key => !Object.is(latest.user?.[key] ?? null, expected.official[key])) || JSON.stringify(latest.growth ?? null) !== JSON.stringify(expected.existingGrowth)) { row.write = 'validation-mismatch'; continue; }
+      if (String(latest?.user?.iidx_id) !== row.id || (latest.histRevision ?? null) !== (expected.userHistRevision ?? null) || STAR_KEYS.some(key => !Object.is(latest.user?.[key] ?? null, expected.official[key])) || JSON.stringify(latest.growth ?? null) !== JSON.stringify(expected.existingGrowth ?? null)) { row.write = 'validation-mismatch'; continue; }
       latest.growth = row.growth;
       try { await client.put(`user/${row.id}.json`, JSON.stringify(latest), current.etag); row.write = 'updated'; }
       catch (error) { row.write = /HTTP 412\b/.test(String(error?.message || error)) ? 'etag-conflict' : `put-error: ${error.message}`; }
     } catch (error) { row.write = `read-error: ${error.message}`; }
-  }
-  await fs.writeFile(path.join(options.out, 'growth-write-report.json'), JSON.stringify(report.results, null, 2));
+  } };
+  await Promise.all(Array.from({ length: Math.min(options.writeConcurrency, report.results.length) }, worker));
+  const counts = summarizeWriteResults(report.results);
+  report.writeSummary = counts;
+  await fs.writeFile(path.join(options.out, 'growth-write-report.json'), JSON.stringify({ results: report.results, summary: counts }, null, 2));
+  console.log(`growth 저장 결과: ${JSON.stringify(counts)}`);
+  if (Object.keys(counts).some(key => key !== 'updated' && key !== 'not-success')) process.exitCode = 1;
 }
+
+const summarizeWriteResults = results => Object.fromEntries([...new Set(results.map(row => row.write || 'not-attempted'))]
+  .map(key => [key, results.filter(row => (row.write || 'not-attempted') === key).length]));
 
 export async function main(args = process.argv.slice(2)) {
   if (process.env.GROWTH_CHILD === '1') {

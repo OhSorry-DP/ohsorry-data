@@ -63,9 +63,21 @@ export function findInitialLoad({ histRows, options = INITIAL_LOAD_DEFAULTS }) {
       foldedDates = dates.filter((date) => date <= startDate);
     }
     starts.push(startDate);
-    details.push({ totalCharts, threshold, firstDate, startDate, foldedDates });
+    details.push({ totalCharts, threshold, firstDate, startDate, foldedDates, bulkStart: bulkDates[0] ?? null });
   }
   return { start: starts, details };
+}
+
+// 단건 갱신용: 비어 있던 모드는 새로 정하고, 첫 대량 적재 28일 안에는 뒤로만 옮기며, 그 뒤에는 고정한다.
+export function advanceInitialStart({ histRows, saved }) {
+  const { details } = findInitialLoad({ histRows });
+  const lastDate = validRows(histRows).filter(({ row }) => row[4] !== -10).reduce((last, { date }) => Math.max(last, date), 0);
+  return saved.map((value, slot) => {
+    const { startDate, bulkStart } = details[slot];
+    if (value == null) return startDate;
+    const open = bulkStart != null && dayNumber(lastDate) - dayNumber(bulkStart) <= INITIAL_LOAD_DEFAULTS.windowDays;
+    return open && startDate > value ? startDate : value;
+  });
 }
 
 export function appendGrowthPoint({ points, month, values }) {
@@ -76,6 +88,19 @@ export function appendGrowthPoint({ points, month, values }) {
   if (lastMonth != null && month < lastMonth) throw new RangeError('growth month cannot move backwards');
   if (lastMonth === month) next.pop();
   next.push([month, ...values]);
+  return next;
+}
+
+export function alignGrowthPoints({ points, star, spStar }) {
+  if (!Array.isArray(points)) throw new TypeError('points must be an array');
+  const next = points.map(point => [...point]);
+  for (const [slot, official] of [[1, star], [2, spStar]]) {
+    if (!validNumber(official)) continue;
+    const indexes = next.map((point, index) => validNumber(point[slot]) ? index : -1).filter(index => index >= 0);
+    if (!indexes.length) continue;
+    next[indexes.at(-1)][slot] = official;
+    if (slot === 1) for (const index of indexes.slice(0, -1)) next[index][slot] = Math.min(next[index][slot], official);
+  }
   return next;
 }
 

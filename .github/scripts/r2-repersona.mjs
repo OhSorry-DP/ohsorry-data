@@ -20,6 +20,8 @@ import { mergeScoreHistory } from './score-history.mjs';
 import { mergeSlowUser, histGuardEnabled } from './dump-fast-publish.mjs';
 import { s3R2Client } from './r2-client.mjs';
 import { createSongMaster, loadPlaysDocument } from './persona-lib.mjs';
+import { createHash } from 'node:crypto';
+import { GROWTH_FORMULA, replayGrowth, aggregateGrowthMonths, shelfRevision, appendGrowthPoint, alignGrowthPoints, advanceInitialStart, dateNumber } from './growth-lib.mjs';
 
 const validId = (value) => /^[A-Za-z0-9]+$/.test(String(value || ''));
 const lightGuardOn = () => process.env.FAST_DUMP_LIGHT_GUARD === '1';
@@ -39,7 +41,12 @@ async function s3ReadUser(s3, key) {
   return { body: await response.text(), etag };
 }
 
-export async function guardedSlowUserPut({ client, key, source, local, s3 }) {
+const growthSourceMatches = (current, expected) => String(current?.user?.iidx_id) === String(expected?.user?.iidx_id)
+  && OFFICIAL_USER_FIELDS.every(field => Object.is(current?.user?.[field] ?? null, expected?.user?.[field] ?? null))
+  && Object.is(current?.histRevision ?? null, expected?.histRevision ?? null)
+  && JSON.stringify(current?.growth ?? null) === JSON.stringify(expected?.growth ?? null);
+
+export async function guardedSlowUserPut({ client, key, source, local, s3, expectedSource = null, growthActive = false }) {
   if (!guardEnabled()) {
     await client.put(key, JSON.stringify(local), source.etag);
     return true;
@@ -52,7 +59,9 @@ export async function guardedSlowUserPut({ client, key, source, local, s3 }) {
     if (!latest) return false;
     try { current = JSON.parse(latest.body); } catch { return false; }
     if (!current || typeof current !== 'object' || Array.isArray(current)) return false;
+    if (expectedSource && !growthSourceMatches(current, expectedSource)) return false;
     const merged = mergeSlowUser(current, local);
+    if (growthActive && Object.hasOwn(local, 'growth')) merged.growth = local.growth;
     try {
       const response = await s3.request(key, { method: 'PUT', body: JSON.stringify(merged),
         headers: { 'Content-Type': 'application/json; charset=utf-8', 'If-Match': latest.etag } });
@@ -118,13 +127,14 @@ const officialSnapshot = (data) => JSON.stringify([
   [Object.hasOwn(data, 'osPattern'), data.osPattern],
 ]);
 
-export async function updateSinglePersona(id, { client, calculate, official = false, spOnly = false, dry = false, s3 } = {}) {
+export async function updateSinglePersona(id, { client, calculate, official = false, spOnly = false, dry = false, s3, growthUpdate = null } = {}) {
   if (!validId(id)) throw new Error('Invalid single-user id');
   const key = `user/${id}.json`;
   for (let attempt = 0; attempt < 2; attempt++) {
     const source = await client.read(key);
     if (!source) throw new Error(`R2 user missing: ${id}`);
     const data = JSON.parse(source.body);
+    const expected = structuredClone(data);
     if (String(data.user?.iidx_id) !== id) throw new Error('R2 user identity mismatch');
     const histSource = official && !spOnly ? await client.read(`hist/${id}.json`) : null;
     if (official && !spOnly && !histSource) throw new Error(`R2 hist missing: ${id}`);
@@ -135,7 +145,7 @@ export async function updateSinglePersona(id, { client, calculate, official = fa
       mergeScoreHistory(histRows, []);
     }
     const before = spOnly ? JSON.stringify([Object.hasOwn(data, 'spPersona'), data.spPersona])
-      : official ? officialSnapshot(data) : JSON.stringify([data.persona, data.spPersona, [Object.hasOwn(data, 'spReachNps'), data.spReachNps]]);
+      : official ? JSON.stringify([officialSnapshot(data), data.growth ?? null]) : JSON.stringify([data.persona, data.spPersona, [Object.hasOwn(data, 'spReachNps'), data.spReachNps], data.growth ?? null]);
     const fields = official && !spOnly ? await calculate(data, { histRows }) : await calculate(data);
     // Null/failed calculations preserve the previous persona, as dumpUser does.
     if (spOnly) {
@@ -151,12 +161,27 @@ export async function updateSinglePersona(id, { client, calculate, official = fa
       for (const field of OFFICIAL_USER_FIELDS) if (Object.hasOwn(fields.userFields || {}, field)) data.user[field] = fields.userFields[field];
       if (fields.osPattern !== undefined) data.osPattern = fields.osPattern;
     }
+    if (growthUpdate && !spOnly) {
+      try {
+        const growthSource = official ? histSource : await client.read(`hist/${id}.json`);
+        if (!growthSource) throw new Error('hist 자료 없음');
+        const growthRows = JSON.parse(growthSource.body);
+        if (!Array.isArray(growthRows)) throw new Error('hist 형식 오류');
+        mergeScoreHistory(growthRows, []);
+        const revision = createHash('sha256').update(growthSource.bytes || Buffer.from(growthSource.body, 'utf8')).digest('hex');
+        const userRevision = data.histRevision ?? null;
+        if (userRevision != null && userRevision !== revision) throw new Error('histRevision 불일치');
+        const growth = await growthUpdate(data, { histRows: growthRows, revision, officialFields: official ? fields?.userFields : null });
+        if (growth) data.growth = growth;
+      } catch (error) { console.warn(`::warning::growth 갱신 생략 ${id}: ${error.message}`); }
+    }
     const after = spOnly ? JSON.stringify([Object.hasOwn(data, 'spPersona'), data.spPersona])
-      : official ? officialSnapshot(data) : JSON.stringify([data.persona, data.spPersona, [Object.hasOwn(data, 'spReachNps'), data.spReachNps]]);
+      : official ? JSON.stringify([officialSnapshot(data), data.growth ?? null]) : JSON.stringify([data.persona, data.spPersona, [Object.hasOwn(data, 'spReachNps'), data.spReachNps], data.growth ?? null]);
     if (after === before) return dry ? { dry: true, changed: false } : { unchanged: true };
     if (dry) return { dry: true, changed: true };
     try {
-      if (!await guardedSlowUserPut({ client, key, source, local: data, s3 })) {
+      if (!await guardedSlowUserPut({ client, key, source, local: data, s3, expectedSource: growthUpdate ? expected : null, growthActive: Boolean(growthUpdate) })) {
+        if (growthUpdate && guardEnabled() && attempt === 0) continue;
         if (guardEnabled()) return { conflicted: true };
         throw new Error('user PUT rejected');
       }
@@ -289,20 +314,85 @@ export async function runHistoryBatch({ ids, client, R, songs, engine, arrangeFo
   return results;
 }
 
-async function runSingle(id) {
+async function buildSingleGrowth(data, { histRows, revision, officialFields }, context) {
+  const { engine, client, id, official } = context;
+  const { historyInputs } = engine;
+  const started = Date.now();
+  const fetchResource = async url => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    try {
+      const response = await fetch(url, { signal: controller.signal });
+      if (!response.ok) throw new Error(`서열표 자료 HTTP ${response.status}`);
+      return await response.json();   // 본문을 받다 멈춰도 같은 시간 제한으로 끊는다.
+    } finally { clearTimeout(timer); }
+  };
+  let officialR = context.R;
+  const songsSource = await client.read('songs.json');
+  if (!songsSource) throw new Error('songs.json 자료 없음');
+  const songs = JSON.parse(songsSource.body);
+  if (!Array.isArray(songs)) throw new Error('songs.json 형식 오류');
+  const shelfUrls = {
+    spTier12: 'https://data.iidx.in/data/sp-tier-12.json', spFallback: 'https://data.iidx.in/data/sp-fallback-tier.json',
+    overrides: 'https://data.iidx.in/data/shelf-overrides.json', serviceStatus: 'https://data.iidx.in/data/service-status.json',
+  };
+  const shelfData = await Promise.all(Object.entries(shelfUrls).map(async ([key, url]) => [key, await fetchResource(url)]));
+  const { buildGrowthShelf } = await import('./growth-shelf.mjs');
+  // 운영 persona job 의 R 에는 ratingJson 이 없다. 서열표는 ratings 배열만 쓰므로 양쪽에 다 있는 값을 감싸 넘긴다.
+  const shelf = buildGrowthShelf({ environment: /^[A-Za-z]/.test(id) ? 'INF' : 'AC', songs, textageMeta: officialR.textageMeta,
+    ratingData: { ratings: officialR.ratingData }, zasaData: officialR.zasaData, ...Object.fromEntries(shelfData) });
+  if (Date.now() - started > 60000) throw new Error('성장 자료 처리 시간 초과');
+  const revisionShelf = shelfRevision(shelf);
+  const currentStars = official ? officialFields : data.user;
+  const old = data.growth;
+  let next;
+  if (!old || old.formula !== GROWTH_FORMULA) {
+    if (!official) officialR = await engine.loadPersonaResources({ official: true, handDiff: false });
+    next = replayGrowth({ id, histRows, songs, arrange: [], R: officialR, revision, shelf, historyInputsFn: historyInputs, calculateFn: calculateOfficialScores }).growth;
+  } else {
+    const shelfChanged = old.shelfRev !== revisionShelf;
+    const lastDp = [...(old.points || [])].reverse().find(point => typeof point[1] === 'number' && Number.isFinite(point[1]))?.[1] ?? null;
+    const lastSp = [...(old.points || [])].reverse().find(point => typeof point[2] === 'number' && Number.isFinite(point[2]))?.[2] ?? null;
+    const starChanged = !Object.is(lastDp, currentStars.star ?? null) || !Object.is(lastSp, currentStars.sp_star ?? null);
+    if (old.rev === revision && !shelfChanged && !starChanged) return old;
+    const points = (old.points || []).map(point => [...point]);
+    if (old.rev !== revision) {
+      const dateOf = row => dateNumber(row[6] ?? row[5]);
+      const valid = histRows.filter(row => row?.[4] !== -10 && dateOf(row) != null);
+      const lastDate = valid.reduce((best, row) => Math.max(best, dateOf(row)), 0);
+      if (lastDate) {
+        const month = Math.floor(lastDate / 100);
+        const monthRows = valid.filter(row => Math.floor(dateOf(row) / 100) === month);
+        const calculated = { userFields: official ? officialFields : currentStars };
+        const observedDp = monthRows.some(row => row[7] === 1), observedSp = monthRows.some(row => row[7] === 0);
+        const existing = points.find(point => point[0] === month) || [month, null, null];
+        next = { ...old, points: appendGrowthPoint({ points: points.filter(point => point[0] !== month), month,
+          values: [observedDp ? calculated.userFields.star : existing[1], observedSp ? calculated.userFields.sp_star : existing[2]] }) };
+      }
+    }
+    next ||= { ...old };
+    if (old.rev !== revision) next.start = advanceInitialStart({ histRows, saved: old.start });
+    if (shelfChanged || old.rev !== revision) next.months = aggregateGrowthMonths({ histRows, start: next.start, shelf });
+    next.rev = revision; next.shelfRev = revisionShelf;
+  }
+  next.points = alignGrowthPoints({ points: next.points, star: currentStars.star, spStar: currentStars.sp_star });
+  return next;
+}
+
+async function runSingle(id, deps = {}) {
   if (!validId(id)) throw new Error('Invalid single-user id');
   const engine = await import('./persona-lib.mjs');
   const { fetchDpArrange } = await import('./dp-arrange.mjs');
   const { conditionalR2Client } = await import('./r2-client.mjs');
-  const client = conditionalR2Client({ account: process.env.CLOUDFLARE_ACCOUNT_ID,
-    token: process.env.CLOUDFLARE_API_TOKEN });
+  const client = deps.client || conditionalR2Client({ account: process.env.CLOUDFLARE_ACCOUNT_ID,
+    token: process.env.CLOUDFLARE_API_TOKEN, rawBytes: true });
   const official = process.env.SCORE_BUFFER_PREPARE === '1';
   const R = await engine.loadPersonaResources(official ? { official: true } : undefined);
   const normMismatches = populationNormMismatch(R);
   if (normMismatches.length) throw populationNormError(normMismatches);
   if (official) {
     const { fetchDpArrange } = await import('./dp-arrange.mjs');
-    const result = await updateSinglePersona(id, { client, official,
+    const result = await updateSinglePersona(id, { client, official, growthUpdate: (data, args) => buildSingleGrowth(data, args, { engine, client, id, official, R }),
       calculate: async (data, { histRows }) => {
         const [songsSource, arrange] = await Promise.all([client.read('songs.json'), fetchDpArrange(id)]);
         if (!songsSource) throw new Error('R2 songs.json missing');
@@ -320,7 +410,7 @@ async function runSingle(id) {
   if (!songs) throw new Error('R2 songs.json missing');
   const songById = new Map(JSON.parse(songs.body).map(song => [song.song_id, song]));
   let attempt = 0;
-  const result = await updateSinglePersona(id, { client,
+  const result = await updateSinglePersona(id, { client, growthUpdate: (data, args) => buildSingleGrowth(data, args, { engine, client, id, official, R }),
     calculate: async data => {
       const loaded = await loadPlaysDocument(id, client);
       const songMaster = loaded.plays.length ? createSongMaster([...songById.values()], R.textageMeta) : null;
@@ -336,7 +426,7 @@ export async function main(args = process.argv.slice(2), deps = {}) {
   const single = args.find(arg => arg.startsWith('--single='));
   if (single) {
     if (args.length !== 1) throw new Error('--single requires exactly one argument');
-    return runSingle(single.slice(9));
+    return runSingle(single.slice(9), deps);
   }
   if (args.includes('--coach-only')) {
     const options = parseArgs(args);

@@ -272,6 +272,55 @@ test('GUARD ON S3 CAS 412 세 번이면 실패하고 무조건 PUT은 없다', a
   } finally { if (old === undefined) delete process.env.FAST_DUMP_LIGHT_GUARD; else process.env.FAST_DUMP_LIGHT_GUARD = old; }
 });
 
+test('official=false light guard는 412 뒤 persona와 성장 값을 함께 조건부 저장한다', async () => {
+  const old = process.env.FAST_DUMP_LIGHT_GUARD; process.env.FAST_DUMP_LIGHT_GUARD = '1';
+  try {
+    const data = baseData(), s3 = makeS3(data, [412]), client = makeClient(data);
+    const growth = { v: 1, formula: 'test', rev: 'a'.repeat(64), points: [[202610, 3, 4]] };
+    const result = await updateSinglePersona(id, { client, s3, growthUpdate: async () => growth,
+      calculate: async () => ({ persona: { next: true } }) });
+    assert.deepEqual(result, { updated: true });
+    assert.deepEqual(s3.state().current.persona, { next: true });
+    assert.deepEqual(s3.state().current.growth, growth);
+    assert.equal(s3.state().puts, 2);
+  } finally { if (old === undefined) delete process.env.FAST_DUMP_LIGHT_GUARD; else process.env.FAST_DUMP_LIGHT_GUARD = old; }
+});
+
+test('light guard 비교 대상이 달라지면 최신 user 기준으로 persona와 성장을 다시 계산한다', async () => {
+  const oldGuard = process.env.FAST_DUMP_LIGHT_GUARD; process.env.FAST_DUMP_LIGHT_GUARD = '1';
+  try {
+    const oldData = baseData(), latestData = { ...baseData(), user: { ...baseData().user, star: 22 }, growth: { rev: 'newer' } };
+    let userReads = 0, calculations = 0, growthCalculations = 0;
+    const client = { puts: [], async read(key) {
+      if (key.startsWith('user/')) return { body: JSON.stringify(++userReads === 1 ? oldData : latestData), etag: `"u${userReads}"` };
+      if (key.startsWith('hist/')) return { body: JSON.stringify([h34]), etag: '"h"' };
+      return null;
+    }, async put(key, body, etag) { this.puts.push({ key, body: JSON.parse(body), etag }); } };
+    const s3 = makeS3(latestData), nextGrowth = { rev: 'fresh', points: [[202610, 22, 5]] };
+    const result = await updateSinglePersona(id, { client, s3,
+      calculate: async data => { calculations++; return { persona: { starSeen: data.user.star } }; },
+      growthUpdate: async data => { growthCalculations++; return { ...nextGrowth, rev: `rev-${data.user.star}` }; } });
+    assert.deepEqual(result, { updated: true });
+    assert.equal(calculations, 2); assert.equal(growthCalculations, 2);
+    assert.deepEqual(s3.state().current.persona, { starSeen: 22 });
+    assert.deepEqual(s3.state().current.growth, { ...nextGrowth, rev: 'rev-22' });
+    assert.equal(s3.state().puts, 1);
+  } finally { if (oldGuard === undefined) delete process.env.FAST_DUMP_LIGHT_GUARD; else process.env.FAST_DUMP_LIGHT_GUARD = oldGuard; }
+});
+
+test('official=false hist 부재와 성장 계산 실패는 persona 저장을 막지 않고 기존 growth를 보존한다', async () => {
+  for (const growthFailure of ['missing', 'calculate']) {
+    const data = { ...baseData(), growth: { rev: 'old', points: [] } };
+    const client = makeClient(data, growthFailure === 'missing' ? null : [h34]);
+    const result = await updateSinglePersona(id, { client,
+      growthUpdate: async () => { if (growthFailure === 'calculate') throw new Error('계산 실패'); return null; },
+      calculate: async () => ({ persona: { saved: true } }) });
+    assert.deepEqual(result, { updated: true });
+    assert.deepEqual(client.puts[0].data.growth, data.growth);
+    assert.deepEqual(client.puts[0].data.persona, { saved: true });
+  }
+});
+
 test('GUARD ON 배치 경로도 공유 S3 CAS 함수를 사용한다', async () => {
   const old = process.env.FAST_DUMP_LIGHT_GUARD; process.env.FAST_DUMP_LIGHT_GUARD = '1';
   try {
