@@ -52,9 +52,17 @@ test('DP runs GET/HEAD, ETag 및 다섯 난이도 차트 모두 허용', async (
   }
 });
 
+test('chart-notes 는 게시되는 채보 이름만 허용', async () => {
+  const d = fixture();
+  for (const key of ['chart-notes/_kakumei.dp_ano.json', 'chart-notes/19novem.sp_beg_old.json']) {
+    assert.equal((await d.fetch(key)).status, 200, key);
+  }
+});
+
 test('DP runs 모드에서 SP, 대문자, 임의 suffix·중간 경로는 거부', async () => {
   const d = fixture();
-  for (const key of ['chart-graph/fixture.sp_ano.runs.json', 'chart-graph/Fixture.dp_ano.runs.json',
+  for (const key of ['chart-notes/manifest.json', 'chart-notes/a.dp_beg_old.json', 'chart-notes/a/b.dp_ano.json',
+    'chart-graph/fixture.sp_ano.runs.json', 'chart-graph/Fixture.dp_ano.runs.json',
     'chart-graph/fixture.dp_XXX.runs.json', 'chart-graph/fixture.dp_ano.runs.json.bak',
     'chart-graph/a/b.dp_ano.runs.json']) {
     assert.equal((await d.fetch(key)).status, 404, key);

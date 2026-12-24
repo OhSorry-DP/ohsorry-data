@@ -131,6 +131,10 @@ https://data.iidx.in/version.json
 
 ## 변경 이력
 
+### 2026-12-25 — data Worker `chart-notes/` 공개
+
+- 노트별 채보(`chart-notes/<textage id>.<sp|dp>_<beg|nor|hyp|ano|leg>.json`, 옛 비기너 `sp_beg_old`)를 공개 GET/HEAD 로 허용. 열거 제한 미적용, 그 밖의 이름·중간 경로는 R2 조회 전 404.
+
 ### 2026-12-24 — DP 성향 7축 인구 통계 추가
 
 - 변경: DP 페르소나의 DELAY·ZURE·GACHI·DOUBLE_TRILL·DENIM·CN_MULTI·CN_OFFSET이 null이던 원인은 비교용 인구 평균·표준편차가 없어서였다. 12-19에 396명으로 계산한 후보에서 7축(축별 n 232~307)과 `lay.patternDev`(n 1904)만 병합했다. 다른 통계는 그대로다.
