@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { appendGrowthPoint, aggregateGrowthMonths, findInitialLoad, replayGrowth } from './growth-lib.mjs';
+import { appendGrowthPoint, aggregateGrowthMonths, findInitialLoad, replayGrowth, shelfRevision } from './growth-lib.mjs';
 import { calculateOfficialScores } from './official-score.mjs';
 
 const row = (song, style, date, { version = 34, lamp = 2, ex = 1500, bp = 20, notes = 1000 } = {}) =>
@@ -17,52 +17,71 @@ test('initial load uses ratio capped at 100 and folds through the last bulk date
   assert.throws(() => findInitialLoad({ histRows: [], options: { ratio: 0 } }));
 });
 
-test('append replaces same day, removes a now duplicate preceding point, and rejects reverse dates', () => {
-  const points = [[20260101, 1, 2, 3, 4], [20260102, 2, 2, 3, 4]];
-  assert.deepEqual(appendGrowthPoint({ points, date: 20260102, values: [1, 2, 3, 4] }), [[20260101, 1, 2, 3, 4]]);
-  assert.throws(() => appendGrowthPoint({ points, date: 20251231, values: [1, 2, 3, 4] }), RangeError);
+test('append replaces same month, preserves equal-value months, and rejects reverse months', () => {
+  const points = [[202601, 1, 2], [202602, 1, 2]];
+  assert.deepEqual(appendGrowthPoint({ points, month: 202602, values: [1, 2] }), [[202601, 1, 2], [202602, 1, 2]]);
+  assert.throws(() => appendGrowthPoint({ points, month: 202512, values: [1, 2] }), RangeError);
   assert.equal(points.length, 2);
 });
 
-test('replay limits each prefix to its date, passes previous fields, and accepts SP decrease', () => {
+test('replay is monthly, limits prefixes, carries previous fields, and stores two stars', () => {
   const histRows = [row(1, 1, 20261002), row(2, 0, 20261001), row(1, 1, 20261001)];
+  const shelf = { dp: { order: ['12.1'], totals: { '12.1': 10 }, tiers: {} }, sp: { order: ['S'], totals: { S: 10 }, tiers: {} } };
   const seen = [];
-  const result = replayGrowth({ id: 'x', histRows, songs: [], arrange: [], R: {}, revision: 'r1', compressedThrough: 20260930,
+  const result = replayGrowth({ id: 'x', histRows, songs: [], arrange: [], R: {}, revision: 'r1', shelf,
     historyInputsFn: (_id, prefix) => ({ prefix }),
     calculateFn: ({ inputs, previousUser, includeOsPattern }) => {
       seen.push([inputs.prefix.map((item) => item[0]), previousUser?.sp_star ?? null, includeOsPattern]);
       const n = inputs.prefix.length;
       return { userFields: { star: n, r_star: 1, sp_star: 10 - n, sp_r_star: 4 } };
     } });
-  assert.deepEqual(seen, [[[2, 1], null, false], [[1, 2, 1], 8, false]]);
-  assert.deepEqual(result.growth.points, [[20261001, 2, 1, 8, 4], [20261002, 3, 1, 7, 4]]);
-  assert.equal(result.calculationCount, 2);
-
-  const compressedRows = [row(9, 1, 20260920), row(9, 1, 20260927)];
-  const compressed = replayGrowth({ id: 'x', histRows: compressedRows, songs: [], arrange: [], R: {}, revision: 'r1',
-    historyInputsFn: (_id, prefix) => ({ prefix }), calculateFn: ({ inputs }) => ({ userFields: { star: inputs.prefix.length, r_star: null, sp_star: null, sp_r_star: null } }) });
-  assert.equal(compressed.growth.points.at(-1)[0], 20260927);
+  assert.deepEqual(seen, [[[1, 2, 1], null, false]]);
+  assert.deepEqual(result.growth.points, [[202610, 3, 7]]);
+  assert.equal(result.calculationCount, 1);
 });
 
-test('monthly counts use month boundary, ignore first observation, and distinguish BP null from zero', () => {
+test('monthly ramp first entry and increase use shelf denominator thresholds', () => {
+  const tiers = {};
+  for (let i = 0; i < 10; i++) tiers[`${i + 1}|3`] = '12.1';
   const histRows = [
-    row(1, 1, 20261031, { lamp: 2, ex: 1500, bp: 8 }),
-    row(1, 1, 20261101, { lamp: 4, ex: 1800, bp: 0 }),
-    row(2, 1, 20261101, { lamp: 1, ex: 1500, bp: null }),
-    row(2, 1, 20261120, { lamp: 5, ex: 1800, bp: 1 }),
+    row(1, 1, 20261031, { lamp: 2 }), row(1, 1, 20261101, { lamp: 3 }),
+    row(2, 1, 20261031, { lamp: 3 }), row(2, 1, 20261120, { lamp: 5 }),
   ];
-  histRows.push([3, 3, 2, 1500, 34, '2026-10-31T12:00:00+09:00', '20261031', 1],
-    [3, 3, 2, 1800, 34, '2026-11-20T12:00:00+09:00', '20261120', 1]);
-  const months = aggregateGrowthMonths({ histRows, songs: [{ song_id: 3, textage_song_id: 'song3' }],
-    textageMeta: { songs: { song3: { notes: { DA: 1000 } } } }, start: [null, null] });
-  assert.deepEqual(months, [[202611, 1, 2, 1, null, null, null]]);
+  const shelf = { dp: { order: ['12.1'], totals: { '12.1': 10 }, tiers }, sp: { order: ['S'], totals: { S: 9 }, tiers: {} } };
+  const months = aggregateGrowthMonths({ histRows, start: [null, null], shelf });
+  assert.deepEqual(months, [[202610, [0, [], [['12.1', 3]]], null], [202611, [2, [['12.1', 3, 1, 2, 10]], [['12.1', 5]]], null]]);
+  assert.equal(shelfRevision(shelf).length, 64);
+});
+
+test('partial initial month uses its end date as baseline, separates non-tier lamps, and respects denominator 9', () => {
+  const tiers = {};
+  for (let song = 1; song <= 9; song++) tiers[`${song}|3`] = '12.1';
+  tiers['10|3'] = '12.2';
+  const shelf = { dp: { order: ['12.1', '12.2'], totals: { '12.1': 9, '12.2': 10 }, tiers }, sp: { order: [], totals: {}, tiers: {} } };
+  const histRows = [
+    row(1, 1, 20260612, { lamp: 3 }), row(2, 1, 20260612, { lamp: 2 }),
+    row(2, 1, 20260614, { lamp: 3 }), row(10, 1, 20260614, { lamp: 3 }), row(20, 1, 20260615, { lamp: 2 }),
+    row(20, 1, 20260701, { lamp: 3 }), row(3, 1, 20260702, { lamp: 3 }),
+  ];
+  const months = aggregateGrowthMonths({ histRows, start: [20260613, null], shelf });
+  assert.deepEqual(months, [
+    [202606, [1, [], [['12.2', 3]]], null],
+    [202607, [1, [], []], null],
+  ]);
+});
+
+test('unavailable months are null and months without any active mode are omitted', () => {
+  const shelf = { dp: { order: [], totals: {}, tiers: {} }, sp: { order: [], totals: {}, tiers: {} } };
+  const histRows = [row(1, 1, 20260501), row(2, 1, 20260701)];
+  assert.deepEqual(aggregateGrowthMonths({ histRows, start: [20260615, null], shelf }), [[202607, [0, [], []], null]]);
 });
 
 test('monthly AC season re-registration uses cumulative best and does not count season re-attainment', () => {
   const histRows = [row(1, 0, 20261001, { version: 33, lamp: 4, bp: 10 }), row(1, 0, 20261101, { version: 34, lamp: 2, bp: 9 }),
     row(1, 0, 20261201, { version: 35, lamp: 4, bp: 9 })];
-  assert.deepEqual(aggregateGrowthMonths({ histRows, songs: [], start: [null, null] }),
-    [[202611, null, null, null, 0, 0, 1], [202612, null, null, null, 0, 0, 0]]);
+  const shelf = { dp: { order: [], totals: {}, tiers: {} }, sp: { order: [], totals: {}, tiers: {} } };
+  assert.deepEqual(aggregateGrowthMonths({ histRows, start: [null, null], shelf }),
+    [[202610, null, [0, [], []]], [202611, null, [0, [], []]], [202612, null, [0, [], []]]]);
 });
 
 test('includeOsPattern false preserves userFields and skips the feature kernel', () => {

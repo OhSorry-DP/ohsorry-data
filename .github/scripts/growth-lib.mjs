@@ -1,12 +1,12 @@
 import { historyInputs } from './persona-lib.mjs';
 import { calculateOfficialScores } from './official-score.mjs';
+import { createHash } from 'node:crypto';
 
-export const GROWTH_FORMULA = 'dp-star-rstar+sp-star-rstar-v1';
+export const GROWTH_FORMULA = 'dp-star+sp-star-v1';
 export const INITIAL_LOAD_DEFAULTS = Object.freeze({ minCharts: 20, ratio: 0.2, maxCharts: 100, windowDays: 28 });
-export const COMPRESSED_THROUGH = 20260930;
 
 const MODES = [{ style: 1, slot: 0 }, { style: 0, slot: 1 }];
-const dateNumber = (value) => {
+export const dateNumber = (value) => {
   if (typeof value === 'number' && Number.isInteger(value) && /^\d{8}$/.test(String(value))) return value;
   if (typeof value !== 'string') return null;
   const match = value.match(/^(\d{4})[-/]?(\d{2})[-/]?(\d{2})/);
@@ -39,7 +39,7 @@ export function findInitialLoad({ histRows, options = INITIAL_LOAD_DEFAULTS }) {
     if (!valid) throw new TypeError(`invalid initial load option: ${key}`);
   }
   if (settings.minCharts > settings.maxCharts) throw new TypeError('minCharts must not exceed maxCharts');
-  const rows = validRows(histRows);
+  const rows = validRows(histRows).filter(({ row }) => row[4] !== -10);
   const starts = [], details = [];
   for (const { style } of MODES) {
     const firstByChart = new Map();
@@ -68,143 +68,129 @@ export function findInitialLoad({ histRows, options = INITIAL_LOAD_DEFAULTS }) {
   return { start: starts, details };
 }
 
-export function appendGrowthPoint({ points, date, values }) {
-  if (!Array.isArray(points) || !Array.isArray(values) || values.length !== 4) throw new TypeError('points and four values are required');
-  const day = dateNumber(date);
-  if (day === null) throw new TypeError('date must be YYYYMMDD');
+export function appendGrowthPoint({ points, month, values }) {
+  if (!Array.isArray(points) || !Array.isArray(values) || values.length !== 2) throw new TypeError('points and two values are required');
+  if (!Number.isInteger(month) || !/^\d{6}$/.test(String(month))) throw new TypeError('month must be YYYYMM');
   const next = points.map((point) => [...point]);
-  const lastDate = next.at(-1)?.[0];
-  if (lastDate != null && day < lastDate) throw new RangeError('growth date cannot move backwards');
-  if (lastDate === day) next.pop();
-  const previous = next.at(-1);
-  const normalized = values.map((value) => value == null ? null : value);
-  if (!previous || previous.slice(1).some((value, index) => !Object.is(value, normalized[index]))) next.push([day, ...normalized]);
+  const lastMonth = next.at(-1)?.[0];
+  if (lastMonth != null && month < lastMonth) throw new RangeError('growth month cannot move backwards');
+  if (lastMonth === month) next.pop();
+  next.push([month, ...values]);
   return next;
 }
 
 const chartIdentity = (row) => `${row[0]}|${row[1]}|${row[7]}`;
-const noteKey = (style, diff) => ({ 1: style === 1 ? 'DN' : 'SN', 2: style === 1 ? 'DH' : 'SH', 3: style === 1 ? 'DA' : 'SA', 4: style === 1 ? 'DX' : 'SX' })[diff];
 const validNumber = (value) => typeof value === 'number' && Number.isFinite(value);
-const cloneState = (state) => state ? { ...state } : null;
 
-export function aggregateGrowthMonths({ histRows, songs, start, textageMeta }) {
-  if (!Array.isArray(songs) || !Array.isArray(start) || start.length !== 2) throw new TypeError('songs and start are required');
-  const rows = validRows(histRows).filter(({ row }) => row[4] !== -10).sort((a, b) => a.date - b.date);
-  const songById = new Map(songs.map((song) => [song.song_id, song]));
-  const noteCache = new Map();
-  const noteCount = (row) => {
-    if (validNumber(row[9]) && row[9] > 0) return row[9];
-    const key = `${row[7]}|${row[0]}|${row[1]}`;
-    if (noteCache.has(key)) return noteCache.get(key);
-    const song = songById.get(row[0]);
-    const textageSong = song?.textage_song_id == null ? null : textageMeta?.songs?.[song.textage_song_id];
-    const value = textageSong?.notes?.[noteKey(row[7], row[1])];
-    const result = validNumber(value) && value > 0 ? value : null;
-    noteCache.set(key, result);
-    return result;
-  };
-  const months = new Map();
-  const getMonth = (month) => {
-    if (!months.has(month)) months.set(month, [month, null, null, null, null, null, null]);
-    return months.get(month);
-  };
-  const monthStarts = start.map((value) => value == null ? null : dateNumber(value));
-
-  for (const { style, slot } of MODES) {
-    const states = new Map();
-    let activeMonth = null;
-    let baselines = new Map();
-    const finishMonth = (month) => {
-      if (month == null) return;
-      const values = getMonth(month);
-      const offset = slot === 0 ? 1 : 4;
-      for (const [key, baseline] of baselines) {
-        const current = states.get(key);
-        if (!baseline || !current) continue;
-        if (validNumber(baseline.lamp) && validNumber(current.lamp)) {
-          values[offset] ??= 0;
-          if (current.lamp > baseline.lamp) values[offset] += 1;
-        }
-        if (validNumber(baseline.ex) && validNumber(current.ex) && baseline.notes && current.notes) {
-          values[offset + 1] ??= 0;
-          const wasAaa = baseline.ex / (2 * baseline.notes) >= 8 / 9;
-          const isAaa = current.ex / (2 * current.notes) >= 8 / 9;
-          if (!wasAaa && isAaa) values[offset + 1] += 1;
-        }
-        if (validNumber(baseline.bp) && validNumber(current.bp)) {
-          values[offset + 2] ??= 0;
-          if (current.bp < baseline.bp) values[offset + 2] += 1;
-        }
-      }
-    };
-    for (const item of rows) {
-      const row = item.row;
-      if (row[7] !== style) continue;
-      const month = Math.floor(item.date / 100);
-      if (activeMonth !== month) {
-        finishMonth(activeMonth);
-        activeMonth = month;
-        baselines = new Map();
-      }
-      const key = chartIdentity(row);
-      const initial = monthStarts[slot];
-      const eligible = initial == null || item.date > initial;
-      if (eligible && !baselines.has(key)) baselines.set(key, cloneState(states.get(key)));
-      let state = states.get(key);
-      if (!state) state = { lamp: null, ex: null, bp: null, notes: null };
-      if (validNumber(row[2])) state.lamp = state.lamp == null ? row[2] : Math.max(state.lamp, row[2]);
-      if (validNumber(row[3])) state.ex = state.ex == null ? row[3] : Math.max(state.ex, row[3]);
-      if (validNumber(row[8]) && !(row[8] === 0 && (!validNumber(row[2]) || row[2] <= 1))) {
-        state.bp = state.bp == null ? row[8] : Math.min(state.bp, row[8]);
-      }
-      const notes = noteCount(row);
-      if (notes != null) state.notes = notes;
-      states.set(key, state);
-    }
-    finishMonth(activeMonth);
-  }
-  return [...months.values()].filter((values) => values.slice(1).some((value) => value != null)).sort((a, b) => a[0] - b[0]);
+export function shelfRevision(shelf) {
+  const normalized = ['dp', 'sp'].map(mode => {
+    const value = shelf?.[mode];
+    if (!value || !Array.isArray(value.order) || !value.totals || !value.tiers) throw new TypeError(`invalid ${mode} shelf`);
+    return [mode, value.order, Object.entries(value.totals).sort(([a], [b]) => a.localeCompare(b)), Object.entries(value.tiers).sort(([a], [b]) => a.localeCompare(b))];
+  });
+  return createHash('sha256').update(JSON.stringify(normalized)).digest('hex');
 }
 
-export function replayGrowth({ id, histRows, songs, arrange, R, revision, initialOptions = INITIAL_LOAD_DEFAULTS, compressedThrough = COMPRESSED_THROUGH, historyInputsFn = historyInputs, calculateFn = calculateOfficialScores }) {
+export function aggregateGrowthMonths({ histRows, start, shelf }) {
+  if (!Array.isArray(start) || start.length !== 2 || !shelf) throw new TypeError('start and shelf are required');
+  const rows = validRows(histRows).filter(({ row }) => row[4] !== -10).sort((a, b) => a.date - b.date);
+  const monthMap = new Map();
+  const limits = start.map(value => value == null ? null : dateNumber(value));
+  for (const [slot, mode] of ['dp', 'sp'].entries()) {
+    const style = slot === 0 ? 1 : 0;
+    const spec = shelf[mode];
+    const tiers = new Map(Object.entries(spec.tiers).map(([key, tier]) => [key, String(tier)]));
+    const totals = spec.totals;
+    const states = new Map();
+    const counts = new Map();
+    const modeItems = rows.filter(item => item.row[7] === style);
+    const grouped = new Map();
+    for (const item of modeItems) {
+      const month = Math.floor(item.date / 100);
+      if (!grouped.has(month)) grouped.set(month, []);
+      grouped.get(month).push(item);
+    }
+    for (const [month, items] of grouped) {
+      const raised = new Set();
+      const eligibleRows = items.filter(item => limits[slot] == null || item.date > limits[slot]);
+      if (!eligibleRows.length) {
+        for (const item of items) updateState(item.row, states, counts, tiers);
+        continue;
+      }
+      for (const item of items.filter(item => limits[slot] != null && item.date <= limits[slot])) {
+        updateState(item.row, states, counts, tiers);
+      }
+      const baseline = new Map(counts);
+      for (const item of eligibleRows) {
+        const row = item.row;
+        const key = `${row[0]}|${row[1]}`;
+        const old = states.get(key) || 0;
+        const lamp = Math.max(old, Number(row[2]) || 0);
+        if (old > 0 && lamp > old) raised.add(key);
+        updateState(row, states, counts, tiers);
+      }
+      const hasComparison = eligibleRows.length > 0;
+      const increases = [];
+      const firsts = [];
+      for (const tier of spec.order) {
+        for (const lamp of [3, 5, 6, 7]) {
+          const key = `${tier}|${lamp}`;
+          const previous = baseline.get(key) || 0;
+          const current = counts.get(key) || 0;
+          if (previous === 0 && current > 0) firsts.push([tier, lamp]);
+          else if (current > previous && Number(totals[tier] || 0) >= 10) increases.push([tier, lamp, previous, current, Number(totals[tier])]);
+        }
+      }
+      increases.sort((a, b) => (b[3] - b[2]) / b[4] - (a[3] - a[2]) / a[4]
+        || (b[3] - b[2]) - (a[3] - a[2])
+        || spec.order.indexOf(a[0]) - spec.order.indexOf(b[0])
+        || [3, 5, 6, 7].indexOf(a[1]) - [3, 5, 6, 7].indexOf(b[1]));
+      const target = monthMap.get(month) || [month, null, null];
+      target[slot + 1] = hasComparison ? [raised.size, increases.slice(0, 3), firsts] : null;
+      monthMap.set(month, target);
+    }
+  }
+  return [...monthMap.values()].filter(month => month[1] != null || month[2] != null).sort((a, b) => a[0] - b[0]);
+}
+
+function updateState(row, states, counts, tiers) {
+  const chartKey = `${row[0]}|${row[1]}`;
+  const previous = states.get(chartKey) || 0;
+  const current = Math.max(previous, Number(row[2]) || 0);
+  if (current === previous) return;
+  states.set(chartKey, current);
+  const tier = tiers.get(chartKey);
+  if (!tier) return;
+  for (const lamp of [3, 5, 6, 7]) {
+    if (previous < lamp && current >= lamp) {
+      const key = `${tier}|${lamp}`;
+      counts.set(key, (counts.get(key) || 0) + 1);
+    }
+  }
+}
+
+export function replayGrowth({ id, histRows, songs, arrange, R, revision, shelf, initialOptions = INITIAL_LOAD_DEFAULTS, historyInputsFn = historyInputs, calculateFn = calculateOfficialScores }) {
   const rows = validRows(histRows);
   const orderedRows = [...rows].sort((a, b) => a.date - b.date);
   const initial = findInitialLoad({ histRows: rows.map(({ row }) => row), options: initialOptions });
-  const last = [null, null];
-  for (const { style, slot } of MODES) {
-    const dates = modeRows(orderedRows, style).map((item) => item.date);
-    last[slot] = dates.at(-1) ?? null;
-  }
   let points = [];
   let previousUser = null;
   let calculationCount = 0;
-  const daily = new Map();
-  for (const item of orderedRows) {
-    const day = item.date;
-    const values = daily.get(day) || [];
-    values.push(item);
-    daily.set(day, values);
-  }
-  const dates = [...daily.keys()].sort((a, b) => a - b);
-  const compressed = new Map();
-  for (const day of dates) {
-    const month = Math.floor(day / 100);
-    const bucket = day <= compressedThrough ? `m${month}` : `d${day}`;
-    compressed.set(bucket, day);
-  }
-  const endpoints = [...compressed.values()].sort((a, b) => a - b);
-  for (const endpoint of endpoints) {
-    const prefixRows = rows.filter((item) => item.date <= endpoint).map(({ row }) => row);
+  const endpoints = new Map();
+  for (const { date } of orderedRows) endpoints.set(Math.floor(date / 100), date);
+  for (const [month, day] of endpoints) {
+    const prefixRows = rows.filter((item) => item.date <= day).map(({ row }) => row);
     const inputs = historyInputsFn(id, prefixRows, songs, arrange, R);
     const result = calculateFn({ id, inputs, R, previousUser, previousOsPattern: undefined, includeOsPattern: false });
     previousUser = result.userFields;
     calculationCount += 1;
-    const values = [result.userFields.star, result.userFields.r_star, result.userFields.sp_star, result.userFields.sp_r_star];
-    const active = values.map((value, index) => initial.start[index < 2 ? 0 : 1] == null || endpoint >= initial.start[index < 2 ? 0 : 1] ? value : null);
-    if (initial.start.every((startDate, slot) => startDate == null || endpoint < startDate)) continue;
-    points = appendGrowthPoint({ points, date: endpoint, values: active });
+    const monthRows = orderedRows.filter(item => Math.floor(item.date / 100) === month);
+    const hasDp = modeRows(monthRows, 1).some(item => initial.start[0] == null || item.date >= initial.start[0]);
+    const hasSp = modeRows(monthRows, 0).some(item => initial.start[1] == null || item.date >= initial.start[1]);
+    if (!hasDp && !hasSp) continue;
+    points = appendGrowthPoint({ points, month, values: [hasDp ? result.userFields.star : null, hasSp ? result.userFields.sp_star : null] });
   }
-  const growth = { v: 1, formula: GROWTH_FORMULA, rev: revision, start: initial.start, last, points,
-    months: aggregateGrowthMonths({ histRows: rows.map(({ row }) => row), songs, start: initial.start, textageMeta: R?.textageMeta }) };
+  const growth = { v: 1, formula: GROWTH_FORMULA, rev: revision, shelfRev: shelfRevision(shelf), start: initial.start, points,
+    months: aggregateGrowthMonths({ histRows: rows.map(({ row }) => row), start: initial.start, shelf }) };
   return { growth, calculationCount, initial };
 }
