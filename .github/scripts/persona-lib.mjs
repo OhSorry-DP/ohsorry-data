@@ -22,6 +22,10 @@ const DIFF_TO_TEXTAGE = { BEGINNER: 'DB', NORMAL: 'DN', HYPER: 'DH', ANOTHER: 'D
 const DP_DIFF_TO_KEY = { NORMAL: 'DP_NOR', HYPER: 'DP_HYP', ANOTHER: 'DP_ANO', LEGGENDARIA: 'DP_LEG' };
 const MIN_CHARTS = 30;   // 표본 부족 시 persona 생략 (cold-start)
 const DP_PLAY_NOTES_KEY = { DPB: 'DB', DPN: 'DN', DPH: 'DH', DPA: 'DA', DPL: 'DX' };
+const residStatsCompatible = (actual, stats) => {
+  const version = stats?.residVersion ?? stats?.meta?.residVersion ?? stats?._meta?.residVersion;
+  return (actual == null && version == null) || (actual === 2 && version === 2);
+};
 
 // 운영 songs.json과 textage-meta를 INF DP 분석 엔진의 곡 마스터 계약으로 결합한다.
 export function createSongMaster(songs, textageMeta) {
@@ -322,7 +326,7 @@ export async function loadPersonaResources(opts = {}) {
   const { norm } = req(path.join(tmp, 'normTitle.js'));
   const reachNpsLib = req(path.join(tmp, 'reachNps.js'));
   let officialLibs = null;
-  let ereterData = null, cpiData = null, spFeatScores = null;
+  let ereterData = null, cpiData = null, spFeatScores = null, spSkillScores = null;
   if (official) {
     const files = ['normTitle.js', 'onlyOSR.js', 'OSR13.5+.js', 'onlyOSRtoEreter.js', 'userRateStar.js', 'spUserRateStar.js', 'spSkillCpi.js', 'cpiStar.js', 'patternScoreKernel.js'];
     for (const n of files) {
@@ -370,12 +374,13 @@ export async function loadPersonaResources(opts = {}) {
       } : null;
     cpiData = Array.isArray(cpiRaw) ? cpiRaw : Array.isArray(cpiRaw?.data) ? cpiRaw.data : null;
     spFeatScores = spFeaturesRaw?.scores;
+    spSkillScores = spFeaturesRaw?.skillScores;
     if (!ratingJson?.ratings || !ratingJson?.rateStar || !ratingJson?.spRateStar
       || !ereterData || !Array.isArray(ereterData.charts) || !Array.isArray(cpiData)
       || !spFeatScores || !officialLibs) throw new Error('official resources missing required rating, ereter, CPI, feature scores, or modules');
   }
   // SP rate 인구 기준 — gameLevel(int) → 평균 rate. spPersonaFor 가 SP overallResid(스코어링 마스터) 계산에 사용.
-  const spRateRef = (spRateRefRaw && spRateRefRaw.byGameLevel) ? spRateRefRaw.byGameLevel : null;
+  const spRateRef = spRateRefRaw && spRateRefRaw.byGameLevel ? spRateRefRaw : null;
   const patternsMap = {};
   for (const band of [band1, band2, band3]) {
     for (const sid in band) {
@@ -390,12 +395,31 @@ export async function loadPersonaResources(opts = {}) {
     const spSlim = spSlimRaw.scores || spSlimRaw;
     const meta = textageMeta.songs;
     const scoresByKey = new Map(), noteByKey = new Map(), bpmByNorm = new Map(), offByKey = new Map();
+    const residWeightsByKey = new Map(), starByKey = new Map();
+    const residFeatureKey = { notes: 'NOTES', chord: 'CHORD', peak: 'PEAK', charge: 'CHARGE', scratch: 'SCRATCH', soflan: 'SOF-LAN', phrase: 'PHRASE', jack: 'JACK', trill: 'TRILL', rand: 'RAND' };
+    const residWeights = spSlimRaw.residWeights || {};
+    let spClearStar = null;
+    try { spClearStar = await getJson(`${GIST_RAW}/sp-clear-star.json${bust}`); } catch { /* 별 기준 부재 */ }
+    const starRows = Array.isArray(spClearStar?.rows) ? spClearStar.rows : [];
+    const starLookup = new Map();
+    for (const row of starRows) {
+      if (!row || row.textageId == null || !row.diff || typeof row.estHc !== 'number' || !Number.isFinite(row.estHc)) continue;
+      const key = `${row.textageId}|${row.diff}`;
+      if (!starLookup.has(key) || row.variant === 'ac') starLookup.set(key, row.estHc);
+    }
     for (const id in spSlim) {
       if (id === '_meta') continue;
       const m = meta[id]; if (!m || !m.title) continue;
       for (const diff in SP_DIFF_TO_KEY) {
         const sc = spSlim[id][SP_DIFF_TO_KEY[diff]];
-        if (sc) scoresByKey.set(norm(m.title) + '|' + diff, sc);
+        if (sc) {
+          const key = norm(m.title) + '|' + diff;
+          scoresByKey.set(key, sc);
+          const weight = residWeights[id]?.[SP_DIFF_TO_KEY[diff]];
+          if (weight) residWeightsByKey.set(key, Object.fromEntries(Object.entries(residFeatureKey).map(([source, target]) => [target, weight[target] ?? weight[source]])));
+          const starKey = `${id}|${diff}`;
+          if (starLookup.has(starKey)) starByKey.set(key, starLookup.get(starKey));
+        }
       }
     }
     for (const id in meta) {
@@ -415,7 +439,7 @@ export async function loadPersonaResources(opts = {}) {
         }
       }
     }
-    spKeymaps = { scoresByKey, noteByKey, bpmByNorm, offByKey };
+    spKeymaps = { scoresByKey, noteByKey, bpmByNorm, offByKey, residWeightsByKey, starByKey };
   }
   // persona usernorm 인구 통계 — repo 루트 persona-pop.json(있으면). { dp: {NOTES:{mean,sd},.., _relSd}, sp: {..} }
   //   축별 인구 편향("누구나 낮은 축"이 전원 약점으로 잡히는 문제)을 걷어내는 데 쓴다.
@@ -489,7 +513,8 @@ export async function loadPersonaResources(opts = {}) {
     ratingData: ratingJson.ratings,
     rateStarScale: ratingJson.rateStar && ratingJson.rateStar.scale,
     zasaData: Array.isArray(zasaRaw.charts) ? zasaRaw.charts : zasaRaw,
-    patternsMap, featScores: featScoresJson.scores, rateRef, spKeymaps, spRateRef, pop, popmean, popmeanSp, reachNpsLib,
+    patternsMap, featScores: featScoresJson.scores, dpSkillScores: featScoresJson.skillScores, rateRef, spKeymaps, spRateRef, pop, popmean, popmeanSp, reachNpsLib,
+    spResidVersion: spSlimRaw?._meta?.residVersion === 2 && spRateRefRaw?.meta?.residVersion === 2 && spRateRefRaw?.byLevelStar ? 2 : null,
     populationNormStatus,
     handDiffResource,
     handDiffMeasurementVersion: HANDDIFF_MEASUREMENT_VERSION,
@@ -497,7 +522,7 @@ export async function loadPersonaResources(opts = {}) {
     spNpsScores: spNpsSlimRaw?.scores ?? null, spNpsSchemaVersion: spNpsSlimRaw?._meta?.npsSchemaVersion ?? null,
   };
   if (official) Object.assign(result, {
-    ratingJson, ereterData, cpiData, spFeatScores,
+    ratingJson, ereterData, cpiData, spFeatScores, spSkillScores,
     onlyOSR2eLib: officialLibs['onlyOSRtoEreter.js'],
     userRateStarLib: officialLibs['userRateStar.js'], spUserRateStarLib: officialLibs['spUserRateStar.js'],
     spSkillLib: officialLibs['spSkillCpi.js'], patternScoreKernelLib: officialLibs['patternScoreKernel.js'],
@@ -744,41 +769,63 @@ function spResidRows(ownSp, R) {
     if (typeof c.exScore !== 'number' || c.exScore <= 0) continue;
     const key = R.norm(c.title) + '|' + c.diff;
     const nc = noteByKey.get(key); if (typeof nc !== 'number' || nc <= 0) continue;
-    const sc = scoresByKey.get(key); if (!sc || (!sc.SARA_RHYTHM && !sc.KEY_RHYTHM)) continue;
+    const sc = scoresByKey.get(key); if (!sc) continue;
+    if (R.spResidVersion !== 2 && (!sc.SARA_RHYTHM && !sc.KEY_RHYTHM)) continue;
     const gl = (typeof c.gameLevel === 'number' && c.gameLevel > 0) ? c.gameLevel : 0;
-    rows.push({ rate: c.exScore / (nc * 2) * 100, gl, key, sc });
+    const rate = c.exScore / (nc * 2) * 100;
+    if (R.spResidVersion === 2 && !Number.isFinite(rate)) continue;
+    rows.push({ rate, gl, key, sc });
   }
   if (!rows.length) return [];
+  // 신식은 채보별 최고 기록 하나만 쓴다(구식은 종전대로 전부).
+  const best = new Map();
+  if (R.spResidVersion === 2) for (const r of rows) if (!(best.get(r.key)?.rate >= r.rate)) best.set(r.key, r);
+  const validRows = R.spResidVersion === 2 ? [...best.values()] : rows;
   const glAgg = {};
-  for (const r of rows) { if (!glAgg[r.gl]) glAgg[r.gl] = { sum: 0, n: 0 }; glAgg[r.gl].sum += r.rate; glAgg[r.gl].n++; }
+  for (const r of validRows) { if (!glAgg[r.gl]) glAgg[r.gl] = { sum: 0, n: 0 }; glAgg[r.gl].sum += r.rate; glAgg[r.gl].n++; }
   const glMean = {}; for (const g in glAgg) glMean[g] = glAgg[g].sum / glAgg[g].n;
   // 잔차 기준선(2026-08-08) — R.spRateRef(인구 평균 rate)가 있으면 **인구 대비**로 잰다(DP rateRef 와 같은 사상).
   //   종전 self-relative 는 SP 유저풀이 10~20명이던 시절의 임시안. 실력이 값에서 지워져 고수에게도
   //   "대부분의 배치가 연습이 필요하다" 가 붙었다. 표에 없는 gameLevel 만 self 로 폴백한다.
   //   ⚠️ ohSorryRating/scripts/analyze/sp/dump-sp-user-personas.js 의 spResidRows 와 1:1 동기.
-  for (const r of rows) {
-    const pm = R.spRateRef ? R.spRateRef[r.gl] : null;
-    r.resid = r.rate - (typeof pm === 'number' ? pm : glMean[r.gl]);
+  for (const r of validRows) {
+    let ref = R.spResidVersion === 2 ? R.spRateRef?.byGameLevel?.[r.gl] : (R.spRateRef?.byGameLevel?.[r.gl] ?? R.spRateRef?.[r.gl]);
+    if (R.spResidVersion === 2 && (r.gl === 11 || r.gl === 12)) {
+      const hc = R.spKeymaps.starByKey?.get(r.key);
+      const bucket = Math.max(0, Math.min(13, Math.floor(Math.max(0, Number.isFinite(hc) ? hc : 0))));
+      const starRef = R.spRateRef?.byLevelStar?.[r.gl]?.[bucket];
+      if (Number.isFinite(hc) && starRef?.n >= 30 && Number.isFinite(starRef.mean)) ref = starRef.mean;
+    }
+    r.resid = r.rate - (Number.isFinite(ref) ? ref : glMean[r.gl]);
+    r.residWeights = R.spKeymaps.residWeightsByKey?.get(r.key) || null;
   }
-  return rows;
+  return validRows;
 }
 // 피처 적성(강도 가중 잔차) — 웹 spUserProfile(클리어 구성)과 다름, 리포트 목적의 적성 축.
-function spFeatAptitude(residRows) {
+function spFeatAptitude(residRows, R) {
   const acc = {}, wsum = {}; for (const f of SP_FEATS) { acc[f] = 0; wsum[f] = 0; }
-  let n = 0;
-  for (const r of residRows) {
+  const rows = R.spResidVersion === 2 ? residRows.filter((r) => r.residWeights) : residRows;
+  const residualMean = rows.length ? rows.reduce((sum, row) => sum + row.resid, 0) / rows.length : 0;
+  for (const r of rows) {
     for (const f of SP_FEATS) {
-      const w = (Number(r.sc[f]) || 0) / 100;
+      const weightKey = ({ notes: 'NOTES', chord: 'CHORD', peak: 'PEAK', charge: 'CHARGE', scratch: 'SCRATCH', soflan: 'SOF-LAN', phrase: 'PHRASE', jack: 'JACK', trill: 'TRILL', rand: 'RAND' })[f];
+      const w = R.spResidVersion === 2
+        ? (r.residWeights && Number.isFinite(r.residWeights[weightKey]) ? r.residWeights[weightKey] : 0)
+        : (Number(r.sc[f]) || 0) / 100;
       if (w <= 0) continue;
       acc[f] += r.resid * w; wsum[f] += w;
     }
-    n++;
   }
   // 표본 하한 없음 — DP(personaFor)와 대칭. DP 는 "친 곡 30곡" 게이트 하나뿐이고 계산 표본에 추가 하한을
   //   두지 않는다. SP 만 여기와 spPersonaFor 에 resid 30 게이트가 더 있어, SP 를 587곡 친 유저도 SP12
   //   feature score 매칭이 24곡이면 리포트가 안 나왔다(LIMT./1899/VVV). 0곡일 때만 막는다.
-  if (n === 0) return null;
-  const prof = {}; for (const f of SP_FEATS) prof[f] = wsum[f] > 0 ? acc[f] / wsum[f] : 0; return prof;
+  if (!rows.length) return null;
+  const prof = {};
+  for (const f of SP_FEATS) {
+    if (R.spResidVersion !== 2) prof[f] = wsum[f] > 0 ? acc[f] / wsum[f] : 0;
+    else prof[f] = wsum[f] > 0 ? acc[f] / wsum[f] - residualMean : null;
+  }
+  return prof;
 }
 function spKeyRhythmHist(sc, blocks) {
   const kr = sc && sc.KEY_RHYTHM; if (!kr) return null;
@@ -962,14 +1009,15 @@ export function spPersonaFor(ownSp, R) {
   //   587곡 친 유저가 매칭 24곡이라는 이유로 리포트를 못 받았다. SP12 를 30곡 안 쳐도 생성한다.
   if (!R.spKeymaps || !Array.isArray(ownSp) || ownSp.length < MIN_CHARTS) return null;
   const resid = spResidRows(ownSp, R);
-  const feats = spFeatAptitude(resid);
+  const feats = spFeatAptitude(resid, R);
   if (!feats) return null;
+  const rhythmResid = R.spResidVersion === 2 ? resid.filter((r) => r.sc.SARA_RHYTHM || r.sc.KEY_RHYTHM) : resid;
   // SP overallResid — 인구 rate 기준 대비 잔차 평균. 스코어링 마스터(SP) 판정 + 배치/무리 축 중심화 기준.
   //   2026-08-08 부터 resid 자체가 인구 기준이라 그 평균이 곧 overallResid 다(종전엔 여기서만 따로 계산했다).
   let spOverallResid = null;
-  if (R.spRateRef && resid.length) spOverallResid = resid.reduce((a, r) => a + r.resid, 0) / resid.length;
+  if (R.spRateRef && rhythmResid.length) spOverallResid = rhythmResid.reduce((a, r) => a + r.resid, 0) / rhythmResid.length;
   const profile = {
-    pop: (R.pop && R.pop.sp) || null,   // usernorm 인구 통계(위 DP 와 동일 취지)
+    pop: (R.pop && residStatsCompatible(R.spResidVersion, R.pop)) ? R.pop.sp : null,
     nCharts: ownSp.length,
     isSp: true,                   // SP 분기용 (견제스크 용어·배치 임계 완화 등)
     overallResid: spOverallResid, // 인구 rate 기준 대비(만능형 하한·스코어/램프지향 문구·중심화용)
@@ -977,19 +1025,19 @@ export function spPersonaFor(ownSp, R) {
     lampStats: spLampStats(ownSp),   // 풀콤보/EX하드 마스터 칭호 (SP scores lamp 비중)
     // 스코어링 마스터 — 어나더+ MAX-권 비율 (노트수는 SP 키맵 조회. 2026-08-10 기준 교체)
     maxMinusStats: maxMinusStatsOf(ownSp, (c) => R.spKeymaps.noteByKey.get(R.norm(c.title) + '|' + c.diff)),
-    bpmProfile: computeSpBpmProfile(resid, R.spKeymaps.bpmByNorm),
-    kensei: computeSpKensei(resid),
-    scratchProfile: tierProfileOf(resid, (sc) => { const sr = sc.SARA_RHYTHM; if (!sr || (sr.rollN || 0) < 20) return null; return tierSharesOfHist(sr.ioiSec); }),
-    trillProfile: tierProfileOf(resid, (sc) => tierSharesOfHist(spKeyRhythmHist(sc, ['tr']))),
-    jackProfile: tierProfileOf(resid, (sc) => tierSharesOfHist(spKeyRhythmHist(sc, ['jack', 'axis']))),
-    streamProfile: tierProfileOf(resid, (sc) => tierSharesOfHist(spKeyRhythmHist(sc, ['all']))),
-    mixProfile: computeSpMixProfile(resid),
-    muriProfile: computeSpMuriProfile(resid, R.spKeymaps.offByKey),
-    layoutProfile: computeSpLayoutProfile(resid),
+    bpmProfile: computeSpBpmProfile(rhythmResid, R.spKeymaps.bpmByNorm),
+    kensei: computeSpKensei(rhythmResid),
+    scratchProfile: tierProfileOf(rhythmResid, (sc) => { const sr = sc.SARA_RHYTHM; if (!sr || (sr.rollN || 0) < 20) return null; return tierSharesOfHist(sr.ioiSec); }),
+    trillProfile: tierProfileOf(rhythmResid, (sc) => tierSharesOfHist(spKeyRhythmHist(sc, ['tr']))),
+    jackProfile: tierProfileOf(rhythmResid, (sc) => tierSharesOfHist(spKeyRhythmHist(sc, ['jack', 'axis']))),
+    streamProfile: tierProfileOf(rhythmResid, (sc) => tierSharesOfHist(spKeyRhythmHist(sc, ['all']))),
+    mixProfile: computeSpMixProfile(rhythmResid),
+    muriProfile: computeSpMuriProfile(rhythmResid, R.spKeymaps.offByKey),
+    layoutProfile: computeSpLayoutProfile(rhythmResid),
     // 배치/무리 축 usernorm — **SP 전용 파일**. DP 것(persona-popmean.json)과 섞으면 안 된다:
     //   실측 μ 부호가 반대고(SP 음수 / DP 양수) 스케일이 5배 차이난다.
-    popAxes: (R.popmeanSp && R.popmeanSp.axes) || null,
-    popDerived: (R.popmeanSp && R.popmeanSp.derived) || null,
+    popAxes: (R.popmeanSp && residStatsCompatible(R.spResidVersion, R.popmeanSp) && R.popmeanSp.axes) || null,
+    popDerived: (R.popmeanSp && residStatsCompatible(R.spResidVersion, R.popmeanSp) && R.popmeanSp.derived) || null,
   };
   const rich = R.personaLib.richReportOf(profile);
   const P = rich.persona;
@@ -1035,7 +1083,7 @@ export function featsFor(charts, R, isSp) {
   if (!Array.isArray(charts) || charts.length < MIN_CHARTS) return null;
   if (isSp) {
     if (!R.spKeymaps) return null;
-    return spFeatAptitude(spResidRows(charts, R));
+    return spFeatAptitude(spResidRows(charts, R), R);
   }
   const vec = R.weaknessLib.calcUserWeakness({
     allCharts: charts, patternsMap: R.patternsMap, normFn: R.norm,
@@ -1060,6 +1108,7 @@ export function personaFor(allCharts, R, userRow = null, plays = [], analysisOpt
     allCharts: analysisCharts, patternsMap: R.patternsMap, normFn: R.norm,
     ratingMap: R.ratingData, zasaMap: R.zasaData, rateRef: R.rateRef,
   });
+  const residVersion = vec.__residVersion === 2 ? 2 : null;
   // ── 프로파일 스냅샷 (dump-all-user-personas.js 와 동일) ──
   const feats = {}, mirror = {};
   for (const k of Object.keys(vec)) {
@@ -1141,10 +1190,10 @@ export function personaFor(allCharts, R, userRow = null, plays = [], analysisOpt
   }
   const profile = {
     // usernorm 인구 통계(있으면) — persona.js 가 축별 z 로 편향 제거 후 본인 평균 중심화한다.
-    pop: (R.pop && R.pop.dp) || null,
+    pop: (R.pop && residStatsCompatible(residVersion, R.pop)) ? R.pop.dp : null,
     // 배치(16축)/무리/지구력 축 usernorm — DP 전용. 없으면 persona 가 종전 raw 경로로 폴백.
-    popAxes: (R.popmean && R.popmean.axes) || null,
-    popDerived: (R.popmean && R.popmean.derived) || null,
+    popAxes: (R.popmean && residStatsCompatible(residVersion, R.popmean) && R.popmean.axes) || null,
+    popDerived: (R.popmean && residStatsCompatible(residVersion, R.popmean) && R.popmean.derived) || null,
     star: recBaseStar(userRow), rStar: userRow?.r_star ?? null,
     nCharts: allCharts.length, overallResid, feats, mirror,
     featsL: vec.__vecL || null, featsR: vec.__vecR || null,

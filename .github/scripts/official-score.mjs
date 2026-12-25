@@ -15,13 +15,22 @@ const assertNumericResult = (value, label) => {
 const round = (x, n) => Number(x.toFixed(n));
 const required = (value, label) => { if (!value) throw new Error(`required official resource missing: ${label}`); return value; };
 
-function entries(rows, scores, songs, style) {
+function entries(rows, scores, skillScores, songs, style) {
   const diffMap = style === 1 ? DP_DIFF : SP_DIFF, noteMap = style === 1 ? DP_NOTES : SP_NOTES;
   const out = [];
   for (const row of rows || []) {
     if (!row || !row.ex_score || row.ex_score <= 0 || !row.textage_song_id) continue;
     const feature = diffMap[row.diff], note = noteMap[row.diff];
-    const chartScores = feature && scores?.[row.textage_song_id]?.[feature];
+    const sourceScores = feature && scores?.[row.textage_song_id]?.[feature];
+    const skill = feature && skillScores?.[row.textage_song_id]?.[feature];
+    if (!skillScores || !skill) continue;
+    const chartScores = sourceScores && skill ? { ...sourceScores } : sourceScores;
+    if (chartScores && skill) {
+      for (const key of ['NOTES', 'CHORD', 'PEAK', 'CHARGE', 'SCRATCH', 'SOF-LAN', 'PHRASE', 'JACK', 'TRILL', 'RAND']) {
+        const value = skill[key];
+        chartScores[key] = finite(value) ? value : 0;
+      }
+    }
     const noteCount = note && songs?.[row.textage_song_id]?.notes?.[note];
     if (!chartScores || !noteCount || noteCount <= 0) continue;
     out.push({ scoreRate: row.ex_score / (2 * noteCount), chartScores });
@@ -31,8 +40,9 @@ function entries(rows, scores, songs, style) {
 
 function featureRows(id, rows, style, R, previous) {
   const kernel = required(R.patternScoreKernelLib?.computePatternScoreKernel, 'patternScoreKernelLib.computePatternScoreKernel');
+  if (!(style === 1 ? R.dpSkillScores : R.spSkillScores)) return null;
   const list = entries(rows, style === 1 ? R.featScores : R.spFeatScores,
-    R.textageMeta?.songs, style);
+    style === 1 ? R.dpSkillScores : R.spSkillScores, R.textageMeta?.songs, style);
   const result = kernel(list);
   if (result.matched === 0) return null;
   const prev = (previous || []).find((x) => x?.play_style === style);

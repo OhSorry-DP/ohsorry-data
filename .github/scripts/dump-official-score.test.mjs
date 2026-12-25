@@ -77,7 +77,7 @@ async function fixture(options, fn) {
   };
   const R = {
     textageMeta: { songs: { test: { title: 'TEST', notes: { DA: 1000, SA: 1000 }, levels: { DA: 12, SA: 12 } } } },
-    ratingJson: { rateStar: { scale: {} }, spRateStar: {} }, ereterData: {}, cpiData: [], norm: (x) => x,
+    ratingJson: { rateStar: { scale: {} }, spRateStar: {} }, ereterData: {}, cpiData: [], norm: (x) => x, dpSkillScores: {}, spSkillScores: {},
     onlyOSR2eLib: { inferEreter(charts, rating, opts) {
       events.push('calculate'); seen.dp = charts; seen.prevStar = opts.prevStar;
       if (options.resourceError) throw new Error('official resource failure');
