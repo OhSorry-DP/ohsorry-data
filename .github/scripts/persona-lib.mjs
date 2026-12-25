@@ -805,7 +805,6 @@ function spResidRows(ownSp, R) {
 function spFeatAptitude(residRows, R) {
   const acc = {}, wsum = {}; for (const f of SP_FEATS) { acc[f] = 0; wsum[f] = 0; }
   const rows = R.spResidVersion === 2 ? residRows.filter((r) => r.residWeights) : residRows;
-  const residualMean = rows.length ? rows.reduce((sum, row) => sum + row.resid, 0) / rows.length : 0;
   for (const r of rows) {
     for (const f of SP_FEATS) {
       const w = R.spResidVersion === 2
@@ -822,7 +821,7 @@ function spFeatAptitude(residRows, R) {
   const prof = {};
   for (const f of SP_FEATS) {
     if (R.spResidVersion !== 2) prof[f] = wsum[f] > 0 ? acc[f] / wsum[f] : 0;
-    else prof[f] = wsum[f] > 0 ? acc[f] / wsum[f] - residualMean : null;
+    else prof[f] = wsum[f] > 0 ? acc[f] / wsum[f] : null;   // 본인 평균은 빼지 않는다 — 빼면 축별 인구 편차가 벌어져 강약이 뒤집힌다
   }
   return prof;
 }
@@ -1092,18 +1091,7 @@ export function featsFor(charts, R, isSp) {
   for (const k of Object.keys(vec)) {
     if (!k.startsWith('__') && R.weaknessLib.FEATS.includes(k)) feats[k] = vec[k];
   }
-  centerDpFeats(feats, vec);
   return Object.keys(feats).length ? feats : null;
-}
-// 신식 DP 대표축에서 본인 평균 잔차를 뺀다(SP spFeatAptitude 와 같은 식). 구식은 그대로 둔다.
-function centerDpFeats(feats, vec) {
-  if (vec.__residVersion !== 2) return;
-  const entries = (vec.__entries || []).filter((e) => e && typeof e.residual === 'number');
-  const weights = entryArrangeWeights(entries);
-  const total = entries.reduce((sum, e) => sum + weights.get(e), 0);
-  if (!total) return;
-  const mean = entries.reduce((sum, e) => sum + e.residual * weights.get(e), 0) / total;
-  for (const k of Object.keys(feats)) if (Number.isFinite(feats[k])) feats[k] -= mean;
 }
 
 // 차트 배열 → persona 필드. 표본 부족/실패 시 null.
@@ -1126,7 +1114,6 @@ export function personaFor(allCharts, R, userRow = null, plays = [], analysisOpt
     if (R.weaknessLib.FEATS.includes(k)) feats[k] = vec[k];
     else mirror[k] = vec[k];
   }
-  centerDpFeats(feats, vec);
   const analysisEntries = vec.__entries || [];
   const analysisWeights = entryArrangeWeights(analysisEntries);
   const resids = analysisEntries.filter((entry) => entry && typeof entry.residual === 'number');
