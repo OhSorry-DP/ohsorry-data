@@ -161,6 +161,7 @@ var init_playdata = __esm({
         "pd.recs.mode.special": "\uC2A4\uD398\uC15C",
         "pd.recs.desc.origin": "\uB7A8\uD504\uB97C \uC62C\uB9AC\uAE30 \uC88B\uC740 \uACE1",
         "pd.recs.desc.training": "\uC57D\uD55C \uD328\uD134\uC744 \uC5F0\uC2B5\uD560 \uACE1",
+        "pd.recs.desc.training.dp": "\uC57D\uC810\uC774\uB098 \uAC15\uC810 \uD328\uD134\uC744 \uC5F0\uC2B5\uD560 \uACE1",
         "pd.recs.desc.scoring": "\uC810\uC218\uB97C \uC62C\uB9AC\uAE30 \uC88B\uC740 \uACE1",
         "pd.recs.desc.special": "\uB0B4 \uC2E4\uB825 \uAD6C\uAC04\uC5D0 \uB9DE\uCD98 \uB2E8\uACC4\uBCC4 \uACE1",
         "pd.loading": "\uBD88\uB7EC\uC624\uB294 \uC911\uC785\uB2C8\uB2E4",
@@ -346,6 +347,7 @@ var init_playdata = __esm({
         "pd.recs.mode.special": "\u30B9\u30DA\u30B7\u30E3\u30EB",
         "pd.recs.desc.origin": "\u30E9\u30F3\u30D7\u66F4\u65B0\u3092\u72D9\u3048\u308B\u66F2",
         "pd.recs.desc.training": "\u82E6\u624B\u306A\u914D\u7F6E\u3092\u7DF4\u7FD2\u3067\u304D\u308B\u66F2",
+        "pd.recs.desc.training.dp": "\u82E6\u624B\u3084\u5F97\u610F\u306A\u914D\u7F6E\u3092\u7DF4\u7FD2\u3067\u304D\u308B\u66F2",
         "pd.recs.desc.scoring": "\u30B9\u30B3\u30A2\u66F4\u65B0\u3092\u72D9\u3048\u308B\u66F2",
         "pd.recs.desc.special": "\u5B9F\u529B\u306B\u5408\u308F\u305B\u305F\u6BB5\u968E\u5225\u306E\u66F2",
         "pd.loading": "\u8AAD\u307F\u8FBC\u307F\u4E2D\u3067\u3059",
@@ -531,6 +533,7 @@ var init_playdata = __esm({
         "pd.recs.mode.special": "Special",
         "pd.recs.desc.origin": "Songs for better clear lamps",
         "pd.recs.desc.training": "Practice your weak patterns",
+        "pd.recs.desc.training.dp": "Practice your weak or strong patterns",
         "pd.recs.desc.scoring": "Songs to improve your score",
         "pd.recs.desc.special": "Step-by-step picks for your level",
         "pd.loading": "Loading",
@@ -751,6 +754,8 @@ var init_playdata = __esm({
       ["recommendedMode", "\uCD94\uCC9C", "\u304A\u3059\u3059\u3081", "Recommended"],
       ["all", "\uC804\uCCB4", "\u3059\u3079\u3066", "All"],
       ["allWeak", "\uC804\uCCB4(\uC57D\uC810)", "\u3059\u3079\u3066\uFF08\u82E6\u624B\uFF09", "All (weaknesses)"],
+      ["keyboardWeak", "\uAC74\uBC18(\uC57D\uC810)", "\u9375\u76E4\uFF08\u82E6\u624B\uFF09", "Keyboard (weaknesses)"],
+      ["keyboardStrong", "\uAC74\uBC18(\uAC15\uC810)", "\u9375\u76E4\uFF08\u5F97\u610F\uFF09", "Keyboard (strengths)"],
       ["keyboard", "\uAC74\uBC18", "\u9375\u76E4", "Keyboard"],
       ["keyboardFeatures", "\uAC74\uBC18 \uD53C\uCC98", "\u9375\u76E4\u306E\u8B5C\u9762\u50BE\u5411", "Keyboard features"],
       ["bpmStrong", "BPM \uAC15\uC810\uC704\uC8FC", "BPM \u5F97\u610F\u91CD\u8996", "BPM Strength-first"],
@@ -861,6 +866,8 @@ var init_profile = __esm({
       spReachNoRecord: ["\uAE30\uB85D \uC5C6\uC74C", "\u8A18\u9332\u306A\u3057", "No record"],
       statsTitle: ["Stats", "Stats", "Stats"],
       growthTitle: ["\uC6D4\uBCC4 \uC131\uC7A5", "\u6708\u5225\u306E\u6210\u9577", "Monthly growth"],
+      growthFreshTitle: ["\uC0C8\uB85C \uCE5C \u260612", "\u65B0\u305F\u306B\u30D7\u30EC\u30FC\u3057\u305F\u260612", "Newly played \u260612"],
+      growthFreshMore: ["\uC678 {count}\uBB36\uC74C", "\u307B\u304B{count}\u30B0\u30EB\u30FC\u30D7", "{count} more groups"],
       growthLampCount: ["\uB7A8\uD504 \uC0C1\uC2B9 {count}\uACE1", "\u30E9\u30F3\u30D7\u4E0A\u6607 {count}\u8B5C\u9762", "{count} charts with lamp gains"],
       growthNoRecord: ["\uBE44\uAD50\uD560 \uAE30\uB85D \uC5C6\uC74C", "\u6BD4\u8F03\u3067\u304D\u308B\u8A18\u9332\u306A\u3057", "No comparable record"],
       growthFirst: ["\uCCAB \uC9C4\uC785", "\u521D\u5230\u9054", "first reached"],
@@ -3812,6 +3819,8 @@ function createUserProfileLoader(fetchImpl = globalThis.fetch, {
   const subscribers = /* @__PURE__ */ new Set();
   let disposed = false;
   let assetEpoch = 0;
+  const arrangeGenerations = /* @__PURE__ */ new Map();
+  const validArrangeLists = /* @__PURE__ */ new Map();
   async function guardedProfileFetch(requestUrl, init = {}) {
     let lastError;
     for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -4166,13 +4175,24 @@ function createUserProfileLoader(fetchImpl = globalThis.fetch, {
   }
   const arrangeCache = /* @__PURE__ */ new Map();
   let overlaid = /* @__PURE__ */ new WeakMap();
+  function trackArrange(id, promise) {
+    const generation2 = arrangeGenerations.get(id) || 0;
+    const epoch = assetEpoch;
+    promise.then((list) => {
+      if (epoch === assetEpoch && generation2 === (arrangeGenerations.get(id) || 0)) validArrangeLists.set(id, list);
+    }, () => {
+    });
+    return promise;
+  }
   function getArrange(id, options) {
     if (liveFetchInit("arrange", id).cache === "no-store") {
+      arrangeGenerations.set(id, (arrangeGenerations.get(id) || 0) + 1);
+      validArrangeLists.delete(id);
       arrangeCache.delete(id);
-      return loadArrangeShared(fetchImpl, id, options);
+      return trackArrange(id, loadArrangeShared(fetchImpl, id, options));
     }
     if (!arrangeCache.has(id)) {
-      const p = loadArrangeShared(fetchImpl, id, options);
+      const p = trackArrange(id, loadArrangeShared(fetchImpl, id, options));
       arrangeCache.set(id, p);
       p.catch(() => {
         if (arrangeCache.get(id) === p) arrangeCache.delete(id);
@@ -4370,7 +4390,10 @@ function createUserProfileLoader(fetchImpl = globalThis.fetch, {
     return applyArrange(result, arrangePromise);
   }
   function invalidateArrange(iidxId) {
-    arrangeCache.delete(normalizeId(iidxId));
+    const id = normalizeId(iidxId);
+    arrangeGenerations.set(id, (arrangeGenerations.get(id) || 0) + 1);
+    arrangeCache.delete(id);
+    validArrangeLists.delete(id);
   }
   function resetAssetState() {
     assetEpoch += 1;
@@ -4386,6 +4409,8 @@ function createUserProfileLoader(fetchImpl = globalThis.fetch, {
     desktopSongsLastSuccess = null;
     desktopSongsInFlight.clear();
     arrangeCache.clear();
+    arrangeGenerations.clear();
+    validArrangeLists.clear();
     overlaid = /* @__PURE__ */ new WeakMap();
     for (const key2 of ["rating", "ereter", "cpi", "zasa", "textage", "status"]) desktopStarResourceCache.delete(key2);
   }
@@ -4395,7 +4420,13 @@ function createUserProfileLoader(fetchImpl = globalThis.fetch, {
     if (r2FailedIds.has(id)) return remoteProfile && remoteSelfId === id ? remoteProfile : null;
     if (result?.status !== "ok") return null;
     const selected = remoteProfile && remoteSelfId === id && normalizeId(remoteProfile.user?.iidx_id) === id ? selfProfileMemo(result.profile, remoteProfile, id) : result.profile;
-    return overlaid.get(result.profile)?.profile || overlaid.get(selected)?.profile || selected;
+    const list = validArrangeLists.get(id);
+    if (list === void 0) return selected;
+    const hit = overlaid.get(selected);
+    if (hit && hit.list === list) return hit.profile;
+    const profile = overlayProfileArrange(selected, list);
+    overlaid.set(selected, { list, profile });
+    return profile;
   }
   function subscribeRemoteHistRefresh(callback) {
     subscribers.add(callback);

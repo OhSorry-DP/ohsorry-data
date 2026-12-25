@@ -15,13 +15,13 @@ import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { performance } from 'node:perf_hooks';
-import { calculateOfficialScores } from './official-score.mjs';
+import { calculateOfficialScores, computeOfficialSpResult } from './official-score.mjs';
 import { mergeScoreHistory } from './score-history.mjs';
 import { mergeSlowUser, histGuardEnabled } from './dump-fast-publish.mjs';
 import { s3R2Client } from './r2-client.mjs';
 import { createSongMaster, loadPlaysDocument } from './persona-lib.mjs';
 import { createHash } from 'node:crypto';
-import { GROWTH_FORMULA, replayGrowth, aggregateGrowthMonths, shelfRevision, appendGrowthPoint, alignGrowthPoints, advanceInitialStart, dateNumber } from './growth-lib.mjs';
+import { GROWTH_FORMULA, replayGrowth, aggregateGrowthMonths, shelfRevision, appendGrowthPoint, alignGrowthPoints, advanceInitialStart, dateNumber, prepareFreshGrowth, applyFreshGrowth } from './growth-lib.mjs';
 
 const validId = (value) => /^[A-Za-z0-9]+$/.test(String(value || ''));
 const lightGuardOn = () => process.env.FAST_DUMP_LIGHT_GUARD === '1';
@@ -346,15 +346,18 @@ async function buildSingleGrowth(data, { histRows, revision, officialFields }, c
   const currentStars = official ? officialFields : data.user;
   const old = data.growth;
   let next;
+  let fullRecheck = false;
   if (!old || old.formula !== GROWTH_FORMULA) {
     if (!official) officialR = await engine.loadPersonaResources({ official: true, handDiff: false });
     next = replayGrowth({ id, histRows, songs, arrange: [], R: officialR, revision, shelf, historyInputsFn: historyInputs, calculateFn: calculateOfficialScores }).growth;
+    fullRecheck = true;
   } else {
     const shelfChanged = old.shelfRev !== revisionShelf;
     const lastDp = [...(old.points || [])].reverse().find(point => typeof point[1] === 'number' && Number.isFinite(point[1]))?.[1] ?? null;
     const lastSp = [...(old.points || [])].reverse().find(point => typeof point[2] === 'number' && Number.isFinite(point[2]))?.[2] ?? null;
     const starChanged = !Object.is(lastDp, currentStars.star ?? null) || !Object.is(lastSp, currentStars.sp_star ?? null);
     if (old.rev === revision && !shelfChanged && !starChanged) return old;
+    fullRecheck = shelfChanged || old.rev !== revision;
     const points = (old.points || []).map(point => [...point]);
     if (old.rev !== revision) {
       const dateOf = row => dateNumber(row[6] ?? row[5]);
@@ -376,7 +379,19 @@ async function buildSingleGrowth(data, { histRows, revision, officialFields }, c
     next.rev = revision; next.shelfRev = revisionShelf;
   }
   next.points = alignGrowthPoints({ points: next.points, star: currentStars.star, spStar: currentStars.sp_star });
+  const finiteSp = next.points.filter(point => typeof point[2] === 'number' && Number.isFinite(point[2]));
+  const targetMonths = fullRecheck ? next.points.map(point => point[0]) : (starChangedMonth(next.points) == null ? [] : [starChangedMonth(next.points)]);
+  const fallingMonths = [];
+  for (let i = 1; i < finiteSp.length; i += 1) if (finiteSp[i][2] < finiteSp[i - 1][2] && targetMonths.includes(finiteSp[i][0])) fallingMonths.push(finiteSp[i][0]);
+  const prepared = prepareFreshGrowth({ id, histRows, start: next.start, shelf, songs, points: next.points, targetMonths: fallingMonths });
+  if (prepared.length && !official && officialR === context.R) officialR = await engine.loadPersonaResources({ official: true, handDiff: false });
+  next.months = applyFreshGrowth({ months: next.months, prepared, targetMonths,
+    starOf: rows => computeOfficialSpResult(rows, officialR).star });
   return next;
+}
+
+function starChangedMonth(points) {
+  return [...points].reverse().find(point => typeof point[2] === 'number' && Number.isFinite(point[2]))?.[0] ?? null;
 }
 
 async function runSingle(id, deps = {}) {

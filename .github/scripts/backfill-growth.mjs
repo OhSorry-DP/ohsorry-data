@@ -4,7 +4,7 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { fork } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { GROWTH_FORMULA, INITIAL_LOAD_DEFAULTS, replayGrowth, findInitialLoad, dateNumber, alignGrowthPoints } from './growth-lib.mjs';
+import { GROWTH_FORMULA, INITIAL_LOAD_DEFAULTS, replayGrowth, findInitialLoad, dateNumber, alignGrowthPoints, prepareFreshGrowth, applyFreshGrowth } from './growth-lib.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const URLS = {
@@ -272,7 +272,7 @@ async function childRun(message) {
     result.resourceInitMs = resourceInitMs;
     result.maxRssKb = process.resourceUsage().maxRSS;
     const { historyInputs } = await import('./persona-lib.mjs');
-    const { calculateOfficialScores } = await import('./official-score.mjs');
+    const { calculateOfficialScores, computeOfficialSpResult } = await import('./official-score.mjs');
     const environment = /^[A-Za-z]/.test(id) ? 'INF' : 'AC';
     const built = await getGrowthShelf(cache, environment, songs, R);
     const started = Date.now();
@@ -292,7 +292,14 @@ async function childRun(message) {
       return new Set(histRows.filter(row => row?.[7] === style && row?.[4] !== -10 && dateNumber(row?.[6] ?? row?.[5]) != null
         && (startDate == null || dateNumber(row?.[6] ?? row?.[5]) > startDate)).map(row => Math.floor(dateNumber(row?.[6] ?? row?.[5]) / 100))).size;
     });
-    const alignedGrowth = { ...first.growth, points: alignGrowthPoints({ points: first.growth.points, star: userDoc.user.star, spStar: userDoc.user.sp_star }) };
+    const alignedPoints = alignGrowthPoints({ points: first.growth.points, star: userDoc.user.star, spStar: userDoc.user.sp_star });
+    const targetMonths = alignedPoints.map(point => point[0]);
+    const finiteSp = alignedPoints.filter(point => typeof point[2] === 'number' && Number.isFinite(point[2]));
+    const fallingMonths = finiteSp.slice(1).filter((point, index) => point[2] < finiteSp[index][2]).map(point => point[0]);
+    const prepared = prepareFreshGrowth({ id, histRows, start: first.growth.start, shelf: built, songs, points: alignedPoints, targetMonths: fallingMonths });
+    const alignedGrowth = { ...first.growth, points: alignedPoints,
+      months: applyFreshGrowth({ months: first.growth.months, prepared, targetMonths,
+        starOf: rows => computeOfficialSpResult(rows, R).star }) };
     result.status = 'ok'; result.growth = alignedGrowth; result.initialData = [
       { id, start: first.initial.start, validMonthCounts: validMonthCounts(first.initial.start), onePointAfterInitial: validMonthCounts(first.initial.start).map(count => count === 1), details: first.initial.details.map((d, slot) => ({ ...d, startChanged: JSON.stringify(d.startDate) !== JSON.stringify(fixed.details[slot].startDate) })) },
       { id, start: fixed.start, validMonthCounts: validMonthCounts(fixed.start), onePointAfterInitial: validMonthCounts(fixed.start).map(count => count === 1), details: fixed.details.map((d, slot) => ({ ...d, startChanged: JSON.stringify(d.startDate) !== JSON.stringify(first.initial.details[slot].startDate) })) },

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { advanceInitialStart, alignGrowthPoints, appendGrowthPoint, aggregateGrowthMonths, findInitialLoad, replayGrowth, shelfRevision } from './growth-lib.mjs';
+import { advanceInitialStart, alignGrowthPoints, appendGrowthPoint, aggregateGrowthMonths, findInitialLoad, replayGrowth, shelfRevision, prepareFreshGrowth, applyFreshGrowth } from './growth-lib.mjs';
 import { calculateOfficialScores } from './official-score.mjs';
 
 const row = (song, style, date, { version = 34, lamp = 2, ex = 1500, bp = 20, notes = 1000 } = {}) =>
@@ -113,5 +113,52 @@ test('includeOsPattern false preserves userFields and skips the feature kernel',
   const base = { id: 'x', inputs, R, previousUser: null, previousOsPattern: [] };
   assert.deepEqual(calculateOfficialScores({ ...base, includeOsPattern: false }).userFields,
     calculateOfficialScores(base).userFields);
+});
+
+test('fresh SP growth excludes initial plays and counts first-play charts once at their month-end best lamp', () => {
+  const histRows = [row(1, 0, 20260101, { lamp: 7 }), row(5, 0, 20260210, { lamp: 2 }),
+    row(2, 0, 20260302, { lamp: 2 }), row(2, 0, 20260320, { lamp: 7 }),
+    row(3, 0, 20260303, { lamp: 2 }), row(3, 0, 20260325, { lamp: 6 }),
+    row(4, 0, 20260305, { lamp: 2, version: -10 })];
+  for (const item of histRows) item[6] = `${String(item[6]).slice(0, 4)}-${String(item[6]).slice(4, 6)}-${String(item[6]).slice(6, 8)}`;
+  const shelf = { sp: { order: ['S'], totals: { S: 5 }, tiers: { '1|3': 'S', '2|3': 'S', '3|3': 'S', '4|3': 'S', '5|3': 'S' } } };
+  const songs = [1, 2, 3, 4, 5].map(song_id => ({ song_id, textage_song_id: String(song_id), title: `song${song_id}` }));
+  const prepared = prepareFreshGrowth({ id: 'x', histRows, start: [null, 20260101], shelf, songs,
+    points: [[202602, 10, 9], [202603, 10, 8]], targetMonths: [202603] });
+  assert.equal(prepared.length, 1);
+  assert.equal(prepared[0].month, 202603);
+  assert.deepEqual(prepared[0].groups, [
+    { tier: 'S', lamp: 6, count: 1, denominator: 5, chartKeys: ['3|3'] },
+    { tier: 'S', lamp: 7, count: 1, denominator: 5, chartKeys: ['2|3'] },
+  ]);
+});
+
+test('fresh SP growth ranks whole-group impacts after aligned drops and preserves invalid and negative impacts', () => {
+  const points = alignGrowthPoints({ points: [[202601, 1, 10], [202602, 1, null], [202603, 1, 8], [202604, 1, 9]], star: null, spStar: 7 });
+  const fallingMonths = points.filter((point, index) => point[2] != null && points.slice(0, index).reverse().find(old => old[2] != null)?.[2] > point[2]).map(point => point[0]);
+  assert.deepEqual(fallingMonths, [202603, 202604]);
+  const rows = [{ song_id: 1, diff: 3 }, { song_id: 2, diff: 3 }, { song_id: 3, diff: 3 }, { song_id: 4, diff: 3 }];
+  const prepared = [{ month: 202604, spGridRows: rows, groups: [
+    { tier: 'S', lamp: 3, count: 2, denominator: 4, chartKeys: ['1|3', '2|3'] },
+    { tier: 'S', lamp: 4, count: 1, denominator: 4, chartKeys: ['3|3'] },
+    { tier: 'S', lamp: 5, count: 1, denominator: 4, chartKeys: ['4|3'] },
+  ] }];
+  const score = grid => {
+    if (grid.length === 4) return 100;
+    if (!grid.some(row => row.song_id === 1) && !grid.some(row => row.song_id === 2)) return 97;
+    if (!grid.some(row => row.song_id === 3)) return 108;
+    if (!grid.some(row => row.song_id === 4)) return null;
+    return 100;
+  };
+  const months = [[202604, [0, [], []], [0, [], [], [['old', 1, 1, 4]]]], [202605, [0, [], []], [0, [], []]]];
+  const applied = applyFreshGrowth({ months, prepared, targetMonths: [202604, 202605], starOf: score });
+  assert.deepEqual(applied[0][2][3], [['S', 4, 1, 4], ['S', 3, 2, 4], ['S', 5, 1, 4]]);
+  assert.equal(applied[1][2].length, 3);
+  assert.deepEqual(months[0][2][3], [['old', 1, 1, 4]]);
+  assert.throws(() => applyFreshGrowth({ months: [[202604, [0, [], []], [0, [], []]]], prepared,
+    targetMonths: [202604], starOf: () => Infinity }), TypeError);
+  const invalidLast = applyFreshGrowth({ months: [[202604, [0, [], []], [0, [], []]]], prepared,
+    targetMonths: [202604], starOf: grid => grid.length === 4 ? 100 : grid.some(row => row.song_id === 4) ? 100 : null });
+  assert.deepEqual(invalidLast[0][2][3].at(-1), ['S', 5, 1, 4]);
 });
 

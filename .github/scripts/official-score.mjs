@@ -15,6 +15,21 @@ const assertNumericResult = (value, label) => {
 const round = (x, n) => Number(x.toFixed(n));
 const required = (value, label) => { if (!value) throw new Error(`required official resource missing: ${label}`); return value; };
 
+export function computeOfficialSpResult(spGridRows, R) {
+  const spCharts = (spGridRows || []).map((r) => {
+    const chart = { title: r.title, diff: ({ 0: 'BEGINNER', 1: 'NORMAL', 2: 'HYPER', 3: 'ANOTHER', 4: 'LEGGENDARIA' })[r.diff], lampNum: r.lamp || 0 };
+    if (r.textage_song_id != null) chart.textageId = String(r.textage_song_id);
+    if (r.variant != null) chart.variant = r.variant;
+    if (r.key != null) chart.key = r.key;
+    const level = r.game_level ?? r.gameLevel;
+    chart.gameLevel = level != null && Number.isFinite(Number(level)) ? Number(level) : 12;
+    if (r.source != null) chart.source = r.source;
+    return chart;
+  });
+  const guarded = required(R?.spSkillLib?.computeSpStarGuarded, 'spSkillLib.computeSpStarGuarded');
+  return guarded(spCharts, required(R.cpiData, 'cpiData'), { normFn: required(R.norm, 'norm') });
+}
+
 function entries(rows, scores, skillScores, songs, style) {
   const diffMap = style === 1 ? DP_DIFF : SP_DIFF, noteMap = style === 1 ? DP_NOTES : SP_NOTES;
   const out = [];
@@ -89,18 +104,7 @@ export function calculateOfficialScores({ id, inputs, R, previousUser, previousO
   assertNumericResult(rResult?.rStar, 'inferUserRStar.rStar');
   if (finite(rResult?.rStar)) userFields.r_star = round(rResult.rStar, 2);
 
-  const spCharts = (inputs.sp || []).map((r) => {
-    const chart = { title: r.title, diff: ({ 0: 'BEGINNER', 1: 'NORMAL', 2: 'HYPER', 3: 'ANOTHER', 4: 'LEGGENDARIA' })[r.diff], lampNum: r.lamp || 0 };
-    if (r.textage_song_id != null) chart.textageId = String(r.textage_song_id);
-    if (r.variant != null) chart.variant = r.variant;
-    if (r.key != null) chart.key = r.key;
-    const level = r.game_level ?? r.gameLevel;
-    chart.gameLevel = level != null && Number.isFinite(Number(level)) ? Number(level) : 12;
-    if (r.source != null) chart.source = r.source;
-    return chart;
-  });
-  const guarded = required(R?.spSkillLib?.computeSpStarGuarded, 'spSkillLib.computeSpStarGuarded');
-  const spResult = guarded(spCharts, required(R.cpiData, 'cpiData'), { normFn: required(R.norm, 'norm') });
+  const spResult = computeOfficialSpResult(inputs.sp, R);
   assertNumericResult(spResult?.cpiInt, 'computeSpStarGuarded.cpiInt');
   assertNumericResult(spResult?.star, 'computeSpStarGuarded.star');
   if (finite(spResult?.cpiInt)) userFields.sp_cpi = spResult.cpiInt;

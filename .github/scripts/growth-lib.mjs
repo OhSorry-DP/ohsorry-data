@@ -1,5 +1,6 @@
 import { historyInputs } from './persona-lib.mjs';
 import { calculateOfficialScores } from './official-score.mjs';
+import { gridFromHistory } from './score-history.mjs';
 import { createHash } from 'node:crypto';
 
 export const GROWTH_FORMULA = 'dp-star+sp-star-v1';
@@ -101,6 +102,84 @@ export function alignGrowthPoints({ points, star, spStar }) {
     next[indexes.at(-1)][slot] = official;
     if (slot === 1) for (const index of indexes.slice(0, -1)) next[index][slot] = Math.min(next[index][slot], official);
   }
+  return next;
+}
+
+export function prepareFreshGrowth({ id, histRows, start, shelf, songs, points, targetMonths = null }) {
+  if (!Array.isArray(points) || !Array.isArray(songs)) throw new TypeError('points and songs are required');
+  const rows = validRows(histRows).filter(({ row }) => row[4] !== -10).sort((a, b) => a.date - b.date);
+  const allowed = Array.isArray(targetMonths) ? new Set(targetMonths) : null;
+  const startDate = start?.[1] == null ? null : dateNumber(start[1]);
+  const firstByChart = new Map();
+  for (const item of rows) {
+    const row = item.row;
+    if (row[7] !== 0) continue;
+    const key = `${row[0]}|${row[1]}`;
+    if (!firstByChart.has(key)) firstByChart.set(key, item);
+  }
+  const firstCounts = new Map();
+  for (const [key, item] of firstByChart) {
+    if (startDate != null && item.date <= startDate) continue;
+    const tier = shelf.sp.tiers[key];
+    if (!tier) continue;
+    const month = Math.floor(item.date / 100);
+    if (allowed && !allowed.has(month)) continue;
+    const bucket = firstCounts.get(month) || new Map();
+    bucket.set(key, tier);
+    firstCounts.set(month, bucket);
+  }
+  const prepared = [];
+  for (const [month, charts] of [...firstCounts].sort(([a], [b]) => a - b)) {
+    const dateLimit = month * 100 + 31;
+    const prefixRows = rows.filter(item => item.date <= dateLimit).map(({ row }) => row);
+    const spGridRows = gridFromHistory(id, prefixRows, songs, 0);
+    const highest = new Map();
+    for (const item of rows) {
+      if (item.date > dateLimit || item.row[7] !== 0) continue;
+      const key = `${item.row[0]}|${item.row[1]}`;
+      highest.set(key, Math.max(highest.get(key) || 0, Number(item.row[2]) || 0));
+    }
+    const grouped = new Map();
+    for (const [key, tier] of charts) {
+      const lamp = highest.get(key) || 0;
+      if (lamp < 1 || lamp > 7) continue;
+      const groupKey = `${tier}|${lamp}`;
+      const group = grouped.get(groupKey) || { tier, lamp, count: 0, denominator: Number(shelf.sp.totals[tier]) || 0, chartKeys: [] };
+      group.count += 1;
+      group.chartKeys.push(key);
+      grouped.set(groupKey, group);
+    }
+    const order = shelf.sp.order;
+    const groups = [...grouped.values()].sort((a, b) => order.indexOf(a.tier) - order.indexOf(b.tier) || a.lamp - b.lamp);
+    if (groups.length) prepared.push({ month, spGridRows, groups });
+  }
+  return prepared;
+}
+
+export function applyFreshGrowth({ months, prepared, starOf, targetMonths }) {
+  if (!Array.isArray(months) || !Array.isArray(prepared) || !Array.isArray(targetMonths)) throw new TypeError('months, prepared, and targetMonths are required');
+  const targets = new Set(targetMonths);
+  const byMonth = new Map(prepared.map(item => [item.month, item]));
+  const next = months.map(old => {
+    if (!targets.has(old[0])) return [...old];
+    const copy = [...old];
+    copy[2] = Array.isArray(old[2]) ? old[2].slice(0, 3) : old[2];
+    const item = byMonth.get(old[0]);
+    if (!item) return copy;
+    const base = starOf(item.spGridRows);
+    if (!validNumber(base)) throw new TypeError('SP starOf returned an invalid full-grid value');
+    const ranked = item.groups.map((group, index) => {
+      const keys = new Set(group.chartKeys);
+      const reduced = item.spGridRows.filter(row => !keys.has(`${row.song_id}|${row.diff}`));
+      const score = starOf(reduced);
+      return { group, index, impact: validNumber(score) ? score - base : null };
+    }).sort((a, b) => {
+      if (a.impact == null || b.impact == null) return a.impact == null && b.impact == null ? a.index - b.index : a.impact == null ? 1 : -1;
+      return b.impact - a.impact || a.index - b.index;
+    });
+    copy[2][3] = ranked.map(({ group }) => [group.tier, group.lamp, group.count, group.denominator]);
+    return copy;
+  });
   return next;
 }
 
