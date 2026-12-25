@@ -131,6 +131,12 @@ https://data.iidx.in/version.json
 
 ## 변경 이력
 
+### 2026-12-25 — 공식 피처 점수와 페르소나를 새 점수·새 잔차로 계산
+
+- 공식 피처 점수는 곡 별값과 피처 NPS 를 반영한 `skillScores` 로 계산한다. 페르소나의 대표 10축 잔차는 별값 구간 기준과 「피처 원시값 × 피처 NPS」 가중을 쓴다.
+- 인구 통계(`persona-pop.json`·`persona-popmean.json`·`persona-popmean-sp.json`)를 새 잔차로 다시 만들었다(DP 397명·SP 415명). 양손 조합 통계(`axes.handDiff`·`lay.handdiff`)는 이전 값을 유지한다.
+- 잔차와 인구 통계의 버전(`residVersion`)이 다르면 그 통계를 쓰지 않는다.
+
 ### 2026-12-25 — 프로필 성장 추이 저장
 
 - `user/{id}.json` 최상위에 `growth`(월별 DP·SP ★, 월간 램프 상승, 서열표 구간 첫 진입)를 추가했다. `r2-repersona.mjs --single` 이 persona 와 함께 저장한다. 전 유저 repersona 는 건드리지 않는다.
