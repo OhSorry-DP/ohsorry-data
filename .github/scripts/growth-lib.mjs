@@ -4,7 +4,7 @@ import { gridFromHistory } from './score-history.mjs';
 import { createHash } from 'node:crypto';
 
 export const GROWTH_FORMULA = 'dp-star+sp-star-v1';
-export const INITIAL_LOAD_DEFAULTS = Object.freeze({ minCharts: 20, ratio: 0.2, maxCharts: 100, windowDays: 28 });
+export const INITIAL_LOAD_DEFAULTS = Object.freeze({ minCharts: 20, ratio: 0.2, maxCharts: 100, windowDays: 28, guardDays: 30 });
 
 const MODES = [{ style: 1, slot: 0 }, { style: 0, slot: 1 }];
 export const dateNumber = (value) => {
@@ -60,8 +60,10 @@ export function findInitialLoad({ histRows, options = INITIAL_LOAD_DEFAULTS }) {
     if (bulkDates.length) {
       const bulkStart = bulkDates[0];
       const lastBulk = bulkDates.filter((date) => dayNumber(date) - dayNumber(bulkStart) <= settings.windowDays).at(-1);
-      startDate = lastBulk;
-      foldedDates = dates.filter((date) => date <= startDate);
+      if (dayNumber(bulkStart) - dayNumber(firstDate) < settings.guardDays) {
+        startDate = lastBulk;
+        foldedDates = dates.filter((date) => date <= startDate);
+      }
     }
     starts.push(startDate);
     details.push({ totalCharts, threshold, firstDate, startDate, foldedDates, bulkStart: bulkDates[0] ?? null });
