@@ -43,10 +43,10 @@ test('대량 적재가 첫 기록일에서 29일이면 접고 30일이면 첫 �
   assert.deepEqual(guarded.foldedDates, [20260501]);
 });
 
-test('공식 별점 맞춤은 DP 과거 상한과 마지막 값만, SP 마지막 값만 바꾸며 빈 모드는 만들지 않는다', () => {
+test('공식 별점 맞춤은 마지막 유효 점만 바꾸고 SP 마지막 값만 바꾸며 빈 모드는 만들지 않는다', () => {
   const points = [[202601, 4, 8], [202602, 9, null], [202603, null, 6], [202604, 7, 10]];
   const aligned = alignGrowthPoints({ points, star: 5, spStar: 11 });
-  assert.deepEqual(aligned, [[202601, 4, 8], [202602, 5, null], [202603, null, 6], [202604, 5, 11]]);
+  assert.deepEqual(aligned, [[202601, 4, 8], [202602, 9, null], [202603, null, 6], [202604, 5, 11]]);
   assert.deepEqual(points, [[202601, 4, 8], [202602, 9, null], [202603, null, 6], [202604, 7, 10]]);
   assert.deepEqual(alignGrowthPoints({ points: [[202601, null, null]], star: 3, spStar: 4 }), [[202601, null, null]]);
 });
@@ -63,7 +63,8 @@ test('replay is monthly, limits prefixes, carries previous fields, and stores tw
       return { userFields: { star: n, r_star: 1, sp_star: 10 - n, sp_r_star: 4 } };
     } });
   assert.deepEqual(seen, [[[1, 2, 1], null, false]]);
-  assert.deepEqual(result.growth.points, [[202610, 3, 7]]);
+  assert.deepEqual(result.growth.points, [[202610, null, 7]]);
+  assert.equal('dpRawByMonth' in result, false);
   assert.equal(result.calculationCount, 1);
 });
 
@@ -152,24 +153,30 @@ test('fresh SP growth ranks whole-group impacts after aligned drops and preserve
     { tier: 'S', lamp: 3, count: 2, denominator: 4, chartKeys: ['1|3', '2|3'] },
     { tier: 'S', lamp: 4, count: 1, denominator: 4, chartKeys: ['3|3'] },
     { tier: 'S', lamp: 5, count: 1, denominator: 4, chartKeys: ['4|3'] },
+    { tier: 'S', lamp: 6, count: 1, denominator: 4, chartKeys: ['1|3'] },
+    { tier: 'S', lamp: 7, count: 1, denominator: 4, chartKeys: ['2|3'] },
+    { tier: 'S', lamp: 8, count: 1, denominator: 4, chartKeys: ['3|3'] },
   ] }];
   const score = grid => {
     if (grid.length === 4) return 100;
     if (!grid.some(row => row.song_id === 1) && !grid.some(row => row.song_id === 2)) return 97;
     if (!grid.some(row => row.song_id === 3)) return 108;
     if (!grid.some(row => row.song_id === 4)) return null;
+    if (!grid.some(row => row.song_id === 2)) return 102;
+    if (!grid.some(row => row.song_id === 1)) return 100;
     return 100;
   };
   const months = [[202604, [0, [], []], [0, [], [], [['old', 1, 1, 4]]]], [202605, [0, [], []], [0, [], []]]];
   const applied = applyFreshGrowth({ months, prepared, targetMonths: [202604, 202605], starOf: score });
-  assert.deepEqual(applied[0][2][3], [['S', 4, 1, 4], ['S', 3, 2, 4], ['S', 5, 1, 4]]);
+  assert.deepEqual(applied[0][2][3], [['S', 4, 1, 4], ['S', 8, 1, 4], ['S', 7, 1, 4]]);
   assert.equal(applied[1][2].length, 3);
   assert.deepEqual(months[0][2][3], [['old', 1, 1, 4]]);
   assert.throws(() => applyFreshGrowth({ months: [[202604, [0, [], []], [0, [], []]]], prepared,
     targetMonths: [202604], starOf: () => Infinity }), TypeError);
   const invalidLast = applyFreshGrowth({ months: [[202604, [0, [], []], [0, [], []]]], prepared,
     targetMonths: [202604], starOf: grid => grid.length === 4 ? 100 : grid.some(row => row.song_id === 4) ? 100 : null });
-  assert.deepEqual(invalidLast[0][2][3].at(-1), ['S', 5, 1, 4]);
+  assert.equal(invalidLast[0][2].length, 3);
+  assert.equal(invalidLast[0][2][3], undefined);
 });
 
 test('fresh DP growth uses raw monthly drops, skips null SP-only months, and leaves SP serialization unchanged', () => {
@@ -182,9 +189,9 @@ test('fresh DP growth uses raw monthly drops, skips null SP-only months, and lea
   const replayed = replayGrowth({ id: 'x', histRows, songs,
     arrange: [], R: {}, revision: 'r1', shelf, historyInputsFn: (_id, prefix) => ({ month: Number(prefix.at(-1)[6].replaceAll('-', '').slice(0, 6)) }),
     calculateFn: ({ inputs }) => ({ userFields: { star: 5, sp_star: inputs.month === 202602 ? 7 : 8 },
-      dpRawStar: ({ 202601: 10, 202603: 8, 202604: 11 })[inputs.month] ?? null }) });
-  assert.deepEqual(replayed.growth.points, [[202601, 5, null], [202602, null, 7], [202603, 5, null], [202604, 5, null]]);
-  assert.deepEqual([...replayed.dpRawByMonth], [[202601, 10], [202603, 8], [202604, 11]]);
+      dpRawStar: ({ 202601: 10.004, 202603: 9.996, 202604: 10.01 })[inputs.month] ?? null }) });
+  assert.deepEqual(replayed.growth.points, [[202601, 10, null], [202602, null, 7], [202603, 10, null], [202604, 10.01, null]]);
+  assert.equal('dpRawByMonth' in replayed, false);
   const points = replayed.growth.points;
   const targetMonths = [202601, 202603, 202604];
   const prepared = prepareFreshGrowth({ id: 'x', histRows, start: replayed.growth.start, shelf, songs: [1, 2, 3, 8].map(song_id => ({ song_id, textage_song_id: String(song_id), title: `song${song_id}` })), points,
@@ -194,10 +201,15 @@ test('fresh DP growth uses raw monthly drops, skips null SP-only months, and lea
   const months = aggregateGrowthMonths({ histRows, start: replayed.growth.start, shelf });
   for (const item of months) item[2] = [0, [], [], ['sp-preserved']];
   const spBefore = JSON.stringify(months.map(item => item[2]));
-  const applied = applyFreshGrowth({ months, prepared, targetMonths, mode: 'dp', starOf: rows => rows.length ? 10 : 8 });
+  let scoreCalls = 0;
+  const applied = applyFreshGrowth({ months, prepared, targetMonths, mode: 'dp', starOf: () => scoreCalls++ === 0 ? 10 : 12 });
   assert.deepEqual(applied.find(item => item[0] === 202603)[1][3], [['12.1', 3, 1, 20]]);
   assert.equal(applied.find(item => item[0] === 202604)[1].length, 3);
   assert.equal(JSON.stringify(applied.map(item => item[2])), spBefore);
   assert.equal(JSON.stringify(months.map(item => item[2])), spBefore);
+  const adjusted = alignGrowthPoints({ points: [[202601, 10, null], [202602, null, 4], [202603, 9.99, null], [202604, 10.01, null]], star: 10.014, spStar: null });
+  assert.deepEqual(adjusted, [[202601, 10, null], [202602, null, 4], [202603, 9.99, null], [202604, 10.014, null]]);
+  assert.equal(Math.round(adjusted[2][1] * 100) < Math.round(adjusted[0][1] * 100), true);
+  assert.equal(Math.round(adjusted[3][1] * 100) < Math.round(adjusted[2][1] * 100), false);
 });
 

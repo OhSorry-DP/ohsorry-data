@@ -296,12 +296,9 @@ async function childRun(message) {
     const alignedPoints = alignGrowthPoints({ points: first.growth.points, star: userDoc.user.star, spStar: userDoc.user.sp_star });
     const targetMonths = alignedPoints.map(point => point[0]);
     const finiteSp = alignedPoints.filter(point => typeof point[2] === 'number' && Number.isFinite(point[2]));
-    const fallingMonths = finiteSp.slice(1).filter((point, index) => point[2] < finiteSp[index][2]).map(point => point[0]);
+    const fallingMonths = finiteSp.slice(1).filter((point, index) => Math.round(point[2] * 100) < Math.round(finiteSp[index][2] * 100)).map(point => point[0]);
     const finiteDp = alignedPoints.filter(point => typeof point[1] === 'number' && Number.isFinite(point[1]));
-    const fallingDpMonths = finiteDp.slice(1).filter((point, index) => {
-      const current = first.dpRawByMonth.get(point[0]), previous = first.dpRawByMonth.get(finiteDp[index][0]);
-      return Number.isFinite(current) && Number.isFinite(previous) && current < previous;
-    }).map(point => point[0]);
+    const fallingDpMonths = finiteDp.slice(1).filter((point, index) => Math.round(point[1] * 100) < Math.round(finiteDp[index][1] * 100)).map(point => point[0]);
     const dpPrepared = prepareFreshGrowth({ id, histRows, start: first.growth.start, shelf: built, songs, points: alignedPoints, targetMonths: fallingDpMonths, mode: 'dp' });
     const prepared = prepareFreshGrowth({ id, histRows, start: first.growth.start, shelf: built, songs, points: alignedPoints, targetMonths: fallingMonths });
     const alignedGrowth = { ...first.growth, points: alignedPoints,
@@ -326,7 +323,7 @@ async function childRun(message) {
         const month = Math.floor(day / 100);
         const values = dailyByMonth.get(month) || [null, null];
         const dayRows = dailyRows.filter(row => dateNumber(row?.[6] ?? row?.[5]) === day);
-        if (dayRows.some(row => row[7] === 1) && (first.initial.start[0] == null || day >= first.initial.start[0])) values[0] = calculated.userFields.star;
+        if (dayRows.some(row => row[7] === 1) && (first.initial.start[0] == null || day >= first.initial.start[0])) values[0] = Number.isFinite(calculated.dpRawStar) ? Math.round(calculated.dpRawStar * 100) / 100 : null;
         if (dayRows.some(row => row[7] === 0) && (first.initial.start[1] == null || day >= first.initial.start[1])) values[1] = calculated.userFields.sp_star;
         dailyByMonth.set(month, values);
       }

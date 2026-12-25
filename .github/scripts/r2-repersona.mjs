@@ -347,20 +347,23 @@ async function buildSingleGrowth(data, { histRows, revision, officialFields }, c
   const old = data.growth;
   let next;
   let fullRecheck = false;
-  let replayDpRaw = null;
+  let replayedAll = false;
   let shelfChanged = false;
+  let starChanged = false;
+  let historyChanged = false;
   if (!old || old.formula !== GROWTH_FORMULA) {
     if (!official) officialR = await engine.loadPersonaResources({ official: true, handDiff: false });
     const replayed = replayGrowth({ id, histRows, songs, arrange: [], R: officialR, revision, shelf, historyInputsFn: historyInputs, calculateFn: calculateOfficialScores });
-    next = replayed.growth; replayDpRaw = replayed.dpRawByMonth;
+    next = replayed.growth; replayedAll = true;
     fullRecheck = true;
   } else {
     shelfChanged = old.shelfRev !== revisionShelf;
     const lastDp = [...(old.points || [])].reverse().find(point => typeof point[1] === 'number' && Number.isFinite(point[1]))?.[1] ?? null;
     const lastSp = [...(old.points || [])].reverse().find(point => typeof point[2] === 'number' && Number.isFinite(point[2]))?.[2] ?? null;
-    const starChanged = !Object.is(lastDp, currentStars.star ?? null) || !Object.is(lastSp, currentStars.sp_star ?? null);
+    starChanged = !Object.is(lastDp, currentStars.star ?? null) || !Object.is(lastSp, currentStars.sp_star ?? null);
     if (old.rev === revision && !shelfChanged && !starChanged) return old;
-    fullRecheck = shelfChanged || old.rev !== revision;
+    historyChanged = old.rev !== revision;
+    fullRecheck = shelfChanged || historyChanged;
     const points = (old.points || []).map(point => [...point]);
     if (old.rev !== revision) {
       const dateOf = row => dateNumber(row[6] ?? row[5]);
@@ -382,14 +385,17 @@ async function buildSingleGrowth(data, { histRows, revision, officialFields }, c
     next.rev = revision; next.shelfRev = revisionShelf;
   }
   next.points = alignGrowthPoints({ points: next.points, star: currentStars.star, spStar: currentStars.sp_star });
-  const finiteSp = next.points.filter(point => typeof point[2] === 'number' && Number.isFinite(point[2]));
   const targetMonths = fullRecheck ? next.points.map(point => point[0]) : (starChangedMonth(next.points) == null ? [] : [starChangedMonth(next.points)]);
-  const validDpPoints = next.points.filter(point => typeof point[1] === 'number' && Number.isFinite(point[1]));
-  // DP 별값은 한 번에 0.5초쯤 걸려, 이력만 바뀌면 마지막 DP 달만 다시 보고 과거 달은 저장된 값을 옮긴다.
-  const dpFull = replayDpRaw != null || shelfChanged || !Object.is(next.start?.[0] ?? null, old?.start?.[0] ?? null);
-  const dpTargets = dpFull ? validDpPoints.map(point => point[0]) : (old?.rev !== revision ? [validDpPoints.at(-1)?.[0]].filter(Boolean) : []);
-  const dpPrepared = prepareFreshGrowth({ id, histRows, start: next.start, shelf, songs, points: next.points, targetMonths: dpTargets, mode: 'dp' });
-  const rawTargetMonths = dpPrepared.map(item => item.month);
+  const dateOf = row => dateNumber(row?.[6] ?? row?.[5]);
+  const dpStartChanged = !Object.is(next.start?.[0] ?? null, old?.start?.[0] ?? null);
+  const prevLast = [...(old?.points || [])].reverse().find(point => typeof point[1] === 'number' && Number.isFinite(point[1]))?.[0] ?? null;
+  const curLast = [...next.points].reverse().find(point => typeof point[1] === 'number' && Number.isFinite(point[1]))?.[0] ?? null;
+  const restored = !replayedAll && prevLast != null && curLast != null && curLast > prevLast ? prevLast : null;
+  let dpTargets;
+  if (replayedAll || shelfChanged || dpStartChanged) dpTargets = next.points.map(point => point[0]);
+  else if (historyChanged) dpTargets = [...new Set([restored, curLast].filter(month => month != null))];
+  else if (starChanged) dpTargets = curLast == null ? [] : [curLast];
+  else dpTargets = [];
   if (old && (shelfChanged || old.rev !== revision)) {
     const oldDp = new Map((old.months || []).map(month => [month[0], month[1]]));
     const targets = new Set(dpTargets);
@@ -398,29 +404,25 @@ async function buildSingleGrowth(data, { histRows, revision, officialFields }, c
       const copy = [...month]; copy[1] = [...month[1].slice(0, 3), ...(oldDp.get(month[0]).length > 3 ? [oldDp.get(month[0])[3]] : [])]; return copy;
     });
   }
-  if (rawTargetMonths.length && !replayDpRaw) {
+  if (restored != null) {
     if (!official && officialR === context.R) officialR = await engine.loadPersonaResources({ official: true, handDiff: false });
-    replayDpRaw = new Map();
-    for (const month of rawTargetMonths) {
-      const index = validDpPoints.findIndex(point => point[0] === month);
-      const needed = [month, ...(index > 0 ? [validDpPoints[index - 1][0]] : [])];
-      for (const target of needed) {
-        if (replayDpRaw.has(target)) continue;
-        const prefix = histRows.filter(row => row?.[4] !== -10 && dateNumber(row?.[6] ?? row?.[5]) != null && Math.floor(dateNumber(row[6] ?? row[5]) / 100) <= target);
-        const inputs = historyInputs(id, prefix, songs, [], officialR);
-        replayDpRaw.set(target, computeOfficialDpResult(inputs.dpCharts, officialR).er?.ereterStar ?? null);
-      }
-    }
+    const prefix = histRows.filter(row => row?.[4] !== -10 && dateOf(row) != null && Math.floor(dateOf(row) / 100) <= restored);
+    const inputs = historyInputs(id, prefix, songs, [], officialR);
+    const rawStar = computeOfficialDpResult(inputs.dpCharts, officialR).er?.ereterStar;
+    const restoredStar = Number.isFinite(rawStar) ? Math.round(rawStar * 100) / 100 : null;
+    next.points = next.points.map(point => point[0] === restored ? [point[0], restoredStar, point[2]] : point);
   }
+  const validDpPoints = next.points.filter(point => typeof point[1] === 'number' && Number.isFinite(point[1]));
+  const dpPrepared = prepareFreshGrowth({ id, histRows, start: next.start, shelf, songs, points: next.points, targetMonths: dpTargets, mode: 'dp' });
   const fallingDpMonths = [];
-  for (const month of rawTargetMonths) {
+  for (const month of dpTargets) {
     const index = validDpPoints.findIndex(point => point[0] === month);
     if (index <= 0) continue;
-    const current = replayDpRaw?.get(month), previous = replayDpRaw?.get(validDpPoints[index - 1][0]);
-    if (Number.isFinite(current) && Number.isFinite(previous) && current < previous) fallingDpMonths.push(month);
+    if (Math.round(validDpPoints[index][1] * 100) < Math.round(validDpPoints[index - 1][1] * 100)) fallingDpMonths.push(month);
   }
   const fallingMonths = [];
-  for (let i = 1; i < finiteSp.length; i += 1) if (finiteSp[i][2] < finiteSp[i - 1][2] && targetMonths.includes(finiteSp[i][0])) fallingMonths.push(finiteSp[i][0]);
+  const finiteSp = next.points.filter(point => typeof point[2] === 'number' && Number.isFinite(point[2]));
+  for (let i = 1; i < finiteSp.length; i += 1) if (Math.round(finiteSp[i][2] * 100) < Math.round(finiteSp[i - 1][2] * 100) && targetMonths.includes(finiteSp[i][0])) fallingMonths.push(finiteSp[i][0]);
   const fallingDpPrepared = dpPrepared.filter(item => fallingDpMonths.includes(item.month));
   const prepared = prepareFreshGrowth({ id, histRows, start: next.start, shelf, songs, points: next.points, targetMonths: fallingMonths });
   if ((prepared.length || fallingDpPrepared.length) && !official && officialR === context.R) officialR = await engine.loadPersonaResources({ official: true, handDiff: false });
