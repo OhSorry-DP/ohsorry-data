@@ -11,7 +11,7 @@ const LAMPS = new Map([['FAILED', 1], ['ASSIST', 2], ['EASY', 3], ['CLEAR', 4], 
 const DIFFS = new Map([['NORMAL', 1], ['HYPER', 2], ['ANOTHER', 3], ['LEGGENDARIA', 4]]);
 const EXTERNAL_SONGS = new Map([[6257,4114],[5958,65],[5019,1657],[5018,1657],[5910,1866],[5949,1861],[5233,3819],[5255,1009],[2100,1009],[5382,3417],[3784,3417],[3785,3417],[3719,1404],[3718,1404],[4506,3621],[2319,982],[915,512],[4186,3535],[4187,3535],[3734,1407],[3733,1407],[3512,558],[1130,558],[3728,3398],[3788,1420],[1950,887],
   [1396,706],[4979,1649],[4980,1649],[6060,4049],[6061,4049],[5580,1775],[3125,1231],[4285,1509],[5063,1663],[3210,1295],[3623,1385],[4481,3613],
-  [6120,1649],[6119,1509],[5062,1663],[3622,1385]]);
+  [6120,1649],[6119,1509],[5062,1663],[3622,1385],[5110,1677],[5111,1677],[5112,1677],[5608,229],[5609,229],[5610,229]]);
 const VERIFIED_TITLES = new Map([["Raison d'etre～交差する宿命～",706],['≡+≡',1649],['Space Battleship S4TO',4049],['ACT0',1775],['火影',1231],['POLKAMANIA',1509],['Ou Legends',1663],['Amor De Verao',1295],['Xlo',1385],['Parvati',3613],['Τeλοs',4114],['RINNE',1657],['Flamingo',1866],['uen',65],['Uaigh Gealai',1861],['VOID',3819],['ATHER',1009],['CODE:0',3417],['X-DEN',1404],['Ignis†Irae',3621],['旋律のドグマ～Miserables～',982],['CROSSROAD ～Left Story～',512],["Dans la nuit de l'eternite",3535],['Macho Monky',1407],['Ubertreffen',558],['BLOSSOM',3398],['Geirskogul',1420],['Praludium',887],['FiZZλ_POT!0N',1917]]);
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const text = (value) => decodeEntities(String(value).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim());
@@ -141,6 +141,7 @@ function mergeEreterHistory({ id, parsedRows, histRows, songs, aliases }) {
   const lampSources = { sameVersion: 0, previousVersion: 0, unknown: 0 };
   const lampDuplicates = [];
   const grouped = new Map();
+  const resolvedRows = [];
   for (const source of parsedRows) {
     if (source.version == null) {
       decisions.push({ sourceIndex: source.index, externalId: source.externalId, title: source.title, date: source.date, status: 'held', reason: 'before-version-24-start' });
@@ -149,6 +150,34 @@ function mergeEreterHistory({ id, parsedRows, histRows, songs, aliases }) {
     const chosen = chooseSong(source, songs);
     if (!chosen.song) { decisions.push({ sourceIndex: source.index, externalId: source.externalId, title: source.title, date: source.date, status: 'held', reason: chosen.reason }); continue; }
     const songId = resolveSongId(chosen.song.song_id, source.diff, source.version ?? 0, aliases, `${source.date}T12:00:00+09:00`);
+    resolvedRows.push({ source, chosen, songId });
+  }
+  const titleExternalIdsByChart = new Map();
+  const externalIdsByChart = new Map();
+  for (const { source, chosen, songId } of resolvedRows) {
+    const chartKey = JSON.stringify([songId, source.diff]);
+    const externalIds = externalIdsByChart.get(chartKey) ?? new Set();
+    externalIds.add(source.externalId);
+    externalIdsByChart.set(chartKey, externalIds);
+    if (chosen.reason !== 'external-constant' && !EXTERNAL_SONGS.has(source.externalId)) {
+      const titleExternalIds = titleExternalIdsByChart.get(chartKey) ?? new Set();
+      titleExternalIds.add(source.externalId);
+      titleExternalIdsByChart.set(chartKey, titleExternalIds);
+    }
+  }
+  const collidingTitleIds = new Set();
+  for (const [chartKey, titleExternalIds] of titleExternalIdsByChart) {
+    if ((externalIdsByChart.get(chartKey)?.size ?? 0) > 1) {
+      for (const externalId of titleExternalIds) collidingTitleIds.add(`${chartKey}|${externalId}`);
+    }
+  }
+  for (const { source, chosen, songId } of resolvedRows) {
+    const chartKey = JSON.stringify([songId, source.diff]);
+    if (collidingTitleIds.has(`${chartKey}|${source.externalId}`)) {
+      decisions.push({ sourceIndex: source.index, externalId: source.externalId, title: source.title, date: source.date,
+        songId, diff: source.diff, status: 'held', reason: 'external-id-collision' });
+      continue;
+    }
     let ex = source.finalEx;
     const lamp = source.finalLamp;
     let sourceClass = null;

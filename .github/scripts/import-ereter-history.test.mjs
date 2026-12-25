@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mergeEreterHistory, parseEreterHtml, assertBackupMatches, assertNoUnapprovedBpLoss } from './import-ereter-history.mjs';
+import { mergeEreterHistory, parseEreterHtml, assertBackupMatches, assertNoUnapprovedBpLoss, EXTERNAL_SONGS } from './import-ereter-history.mjs';
 
 const aliases = { v: 1, rules: [] };
 const songs = [
@@ -75,12 +75,26 @@ test('통산 최고 EX 동점 BP 소실은 명시 승인 없이 거부한다', (
 test('같은 이레터 채보·날짜의 중복 행은 EX와 램프 최댓값으로 합친다', () => {
   const parsedRows = [
     entry({ externalId: 1, title: 'Alpha', date: '2025-03-04', version: 33, ex: 2070, lamp: 4 }),
-    entry({ externalId: 2, title: 'Alpha', date: '2025-03-04', version: 33, ex: 2093, lamp: 7 }),
+    entry({ externalId: 1, title: 'Alpha', date: '2025-03-04', version: 33, ex: 2093, lamp: 7 }),
   ];
   const result = mergeEreterHistory({ id: 'u1', parsedRows, histRows: [], songs, aliases });
   assert.equal(result.additions.length, 1);
   assert.deepEqual(result.additions[0].slice(2, 4), [7, 2093]);
   assert.deepEqual([result.report.combinedGroups, result.report.combinedRows], [1, 1]);
+});
+
+test('확정 외부 번호를 연결하고 제목 번호끼리의 같은 채보 충돌은 모두 보류한다', () => {
+  for (const externalId of [5110, 5111, 5112]) assert.equal(EXTERNAL_SONGS.get(externalId), 1677);
+  const parsedRows = [
+    entry({ externalId: 9001, title: 'Alpha', date: '2025-03-04', version: 33, ex: 800 }),
+    { ...entry({ externalId: 9002, title: 'Alpha', date: '2025-03-05', version: 33, ex: 810 }), index: 1 },
+  ];
+  const result = mergeEreterHistory({ id: 'u1', parsedRows, histRows: [], songs, aliases });
+  assert.equal(result.additions.length, 0);
+  assert.deepEqual(result.report.decisions.map(({ externalId, status, reason }) => ({ externalId, status, reason })), [
+    { externalId: 9001, status: 'held', reason: 'external-id-collision' },
+    { externalId: 9002, status: 'held', reason: 'external-id-collision' },
+  ]);
 });
 
 test('삽입 근거로 DP -1을 삭제·날짜 작품으로 변경하고 충돌과 기존 행을 보존한다', () => {
