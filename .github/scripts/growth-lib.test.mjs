@@ -172,3 +172,32 @@ test('fresh SP growth ranks whole-group impacts after aligned drops and preserve
   assert.deepEqual(invalidLast[0][2][3].at(-1), ['S', 5, 1, 4]);
 });
 
+test('fresh DP growth uses raw monthly drops, skips null SP-only months, and leaves SP serialization unchanged', () => {
+  const histRows = [row(1, 1, 20260101, { lamp: 3 }), row(8, 0, 20260210, { lamp: 3 }),
+    row(2, 1, 20260302, { lamp: 3 }), row(3, 1, 20260402, { lamp: 3 })];
+  for (const item of histRows) item[6] = `${String(item[6]).slice(0, 4)}-${String(item[6]).slice(4, 6)}-${String(item[6]).slice(6, 8)}`;
+  const shelf = { dp: { order: ['12.1'], totals: { '12.1': 20 }, tiers: { '2|3': '12.1', '3|3': '12.1' } },
+    sp: { order: [], totals: {}, tiers: {} } };
+  const songs = [1, 2, 3, 8].map(song_id => ({ song_id, textage_song_id: String(song_id), title: `song${song_id}` }));
+  const replayed = replayGrowth({ id: 'x', histRows, songs,
+    arrange: [], R: {}, revision: 'r1', shelf, historyInputsFn: (_id, prefix) => ({ month: Number(prefix.at(-1)[6].replaceAll('-', '').slice(0, 6)) }),
+    calculateFn: ({ inputs }) => ({ userFields: { star: 5, sp_star: inputs.month === 202602 ? 7 : 8 },
+      dpRawStar: ({ 202601: 10, 202603: 8, 202604: 11 })[inputs.month] ?? null }) });
+  assert.deepEqual(replayed.growth.points, [[202601, 5, null], [202602, null, 7], [202603, 5, null], [202604, 5, null]]);
+  assert.deepEqual([...replayed.dpRawByMonth], [[202601, 10], [202603, 8], [202604, 11]]);
+  const points = replayed.growth.points;
+  const targetMonths = [202601, 202603, 202604];
+  const prepared = prepareFreshGrowth({ id: 'x', histRows, start: replayed.growth.start, shelf, songs: [1, 2, 3, 8].map(song_id => ({ song_id, textage_song_id: String(song_id), title: `song${song_id}` })), points,
+    targetMonths: [202603], mode: 'dp' });
+  assert.equal(prepared[0].month, 202603);
+  assert.ok(Array.isArray(prepared[0].dpGridRows));
+  const months = aggregateGrowthMonths({ histRows, start: replayed.growth.start, shelf });
+  for (const item of months) item[2] = [0, [], [], ['sp-preserved']];
+  const spBefore = JSON.stringify(months.map(item => item[2]));
+  const applied = applyFreshGrowth({ months, prepared, targetMonths, mode: 'dp', starOf: rows => rows.length ? 10 : 8 });
+  assert.deepEqual(applied.find(item => item[0] === 202603)[1][3], [['12.1', 3, 1, 20]]);
+  assert.equal(applied.find(item => item[0] === 202604)[1].length, 3);
+  assert.equal(JSON.stringify(applied.map(item => item[2])), spBefore);
+  assert.equal(JSON.stringify(months.map(item => item[2])), spBefore);
+});
+

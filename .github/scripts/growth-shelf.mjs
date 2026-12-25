@@ -2024,7 +2024,8 @@ var init_asset_cache = __esm({
       REACH_NPS_URL2,
       RECOMMEND_SP_ORIGIN_V1_URL,
       ANALYSIS_RENDER_PROD_URL,
-      ANALYSIS_RENDER_DEV_PATH
+      ANALYSIS_RENDER_DEV_PATH,
+      USERS_LIST_FULL_URL
     ]);
     pendingRevalidations = /* @__PURE__ */ new Set();
     revalidationOwners = /* @__PURE__ */ new Map();

@@ -30,6 +30,21 @@ export function computeOfficialSpResult(spGridRows, R) {
   return guarded(spCharts, required(R.cpiData, 'cpiData'), { normFn: required(R.norm, 'norm') });
 }
 
+export function computeOfficialDpResult(dpCharts, R) {
+  const charts = (dpCharts || []).map((chart) => {
+    const copy = { ...chart };
+    for (const key of ['textageSongId', 'textageId', 'textage_song_id', '__textageSongId', '_sid']) delete copy[key];
+    return copy;
+  });
+  const inferEreter = required(R?.onlyOSR2eLib?.inferEreter, 'onlyOSR2eLib.inferEreter');
+  const rating = required(R?.ratingJson, 'ratingJson');
+  const ereterData = required(R?.ereterData, 'ereterData');
+  const er = inferEreter(charts, rating, { charts: ereterData.charts || ereterData, players: ereterData.players || {} });
+  assertNumericResult(er?.ereterStar, 'inferEreter.ereterStar');
+  assertNumericResult(er?.ohsorryStar, 'inferEreter.ohsorryStar');
+  return { dpEngineCharts: charts, er };
+}
+
 function entries(rows, scores, skillScores, songs, style) {
   const diffMap = style === 1 ? DP_DIFF : SP_DIFF, noteMap = style === 1 ? DP_NOTES : SP_NOTES;
   const out = [];
@@ -81,18 +96,7 @@ export function calculateOfficialScores({ id, inputs, R, previousUser, previousO
     userFields[key] = user && own(user, key) ? user[key] : null;
   }
   const rating = required(R?.ratingJson, 'ratingJson');
-  const inferEreter = required(R?.onlyOSR2eLib?.inferEreter, 'onlyOSR2eLib.inferEreter');
-  const ereterData = required(R?.ereterData, 'ereterData');
-  const dpEngineCharts = (inputs.dpCharts || []).map((chart) => {
-    const copy = { ...chart };
-    for (const key of ['textageSongId', 'textageId', 'textage_song_id', '__textageSongId', '_sid']) delete copy[key];
-    return copy;
-  });
-  const er = inferEreter(dpEngineCharts, rating, {
-    charts: ereterData.charts || ereterData, players: ereterData.players || {},
-  });
-  assertNumericResult(er?.ereterStar, 'inferEreter.ereterStar');
-  assertNumericResult(er?.ohsorryStar, 'inferEreter.ohsorryStar');
+  const { dpEngineCharts, er } = computeOfficialDpResult(inputs.dpCharts, R);
   if (finite(er?.ereterStar)) userFields.star = round(finite(user?.star) && user.star > er.ereterStar ? user.star : er.ereterStar, 4);
   if (finite(er?.ohsorryStar)) userFields.native_star = round(er.ohsorryStar, 4);
 
@@ -140,5 +144,5 @@ export function calculateOfficialScores({ id, inputs, R, previousUser, previousO
       if (!own(userFields, key)) userFields[key] = null;
     }
   }
-  return { userFields, osPattern };
+  return { userFields, osPattern, dpRawStar: er?.ereterStar ?? null };
 }

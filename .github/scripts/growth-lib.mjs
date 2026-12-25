@@ -107,22 +107,25 @@ export function alignGrowthPoints({ points, star, spStar }) {
   return next;
 }
 
-export function prepareFreshGrowth({ id, histRows, start, shelf, songs, points, targetMonths = null }) {
+export function prepareFreshGrowth({ id, histRows, start, shelf, songs, points, targetMonths = null, mode = 'sp' }) {
+  if (mode !== 'sp' && mode !== 'dp') throw new TypeError('mode must be sp or dp');
   if (!Array.isArray(points) || !Array.isArray(songs)) throw new TypeError('points and songs are required');
   const rows = validRows(histRows).filter(({ row }) => row[4] !== -10).sort((a, b) => a.date - b.date);
   const allowed = Array.isArray(targetMonths) ? new Set(targetMonths) : null;
-  const startDate = start?.[1] == null ? null : dateNumber(start[1]);
+  const style = mode === 'dp' ? 1 : 0;
+  const spec = shelf[mode];
+  const startDate = start?.[mode === 'dp' ? 0 : 1] == null ? null : dateNumber(start[mode === 'dp' ? 0 : 1]);
   const firstByChart = new Map();
   for (const item of rows) {
     const row = item.row;
-    if (row[7] !== 0) continue;
+    if (row[7] !== style) continue;
     const key = `${row[0]}|${row[1]}`;
     if (!firstByChart.has(key)) firstByChart.set(key, item);
   }
   const firstCounts = new Map();
   for (const [key, item] of firstByChart) {
     if (startDate != null && item.date <= startDate) continue;
-    const tier = shelf.sp.tiers[key];
+    const tier = spec.tiers[key];
     if (!tier) continue;
     const month = Math.floor(item.date / 100);
     if (allowed && !allowed.has(month)) continue;
@@ -134,10 +137,10 @@ export function prepareFreshGrowth({ id, histRows, start, shelf, songs, points, 
   for (const [month, charts] of [...firstCounts].sort(([a], [b]) => a - b)) {
     const dateLimit = month * 100 + 31;
     const prefixRows = rows.filter(item => item.date <= dateLimit).map(({ row }) => row);
-    const spGridRows = gridFromHistory(id, prefixRows, songs, 0);
+    const gridRows = gridFromHistory(id, prefixRows, songs, style);
     const highest = new Map();
     for (const item of rows) {
-      if (item.date > dateLimit || item.row[7] !== 0) continue;
+      if (item.date > dateLimit || item.row[7] !== style) continue;
       const key = `${item.row[0]}|${item.row[1]}`;
       highest.set(key, Math.max(highest.get(key) || 0, Number(item.row[2]) || 0));
     }
@@ -146,40 +149,43 @@ export function prepareFreshGrowth({ id, histRows, start, shelf, songs, points, 
       const lamp = highest.get(key) || 0;
       if (lamp < 1 || lamp > 7) continue;
       const groupKey = `${tier}|${lamp}`;
-      const group = grouped.get(groupKey) || { tier, lamp, count: 0, denominator: Number(shelf.sp.totals[tier]) || 0, chartKeys: [] };
+      const group = grouped.get(groupKey) || { tier, lamp, count: 0, denominator: Number(spec.totals[tier]) || 0, chartKeys: [] };
       group.count += 1;
       group.chartKeys.push(key);
       grouped.set(groupKey, group);
     }
-    const order = shelf.sp.order;
+    const order = spec.order;
     const groups = [...grouped.values()].sort((a, b) => order.indexOf(a.tier) - order.indexOf(b.tier) || a.lamp - b.lamp);
-    if (groups.length) prepared.push({ month, spGridRows, groups });
+    if (groups.length) prepared.push(mode === 'dp' ? { month, dpGridRows: gridRows, groups } : { month, spGridRows: gridRows, groups });
   }
   return prepared;
 }
 
-export function applyFreshGrowth({ months, prepared, starOf, targetMonths }) {
+export function applyFreshGrowth({ months, prepared, starOf, targetMonths, mode = 'sp' }) {
+  if (mode !== 'sp' && mode !== 'dp') throw new TypeError('mode must be sp or dp');
   if (!Array.isArray(months) || !Array.isArray(prepared) || !Array.isArray(targetMonths)) throw new TypeError('months, prepared, and targetMonths are required');
   const targets = new Set(targetMonths);
   const byMonth = new Map(prepared.map(item => [item.month, item]));
+  const slot = mode === 'dp' ? 1 : 2;
   const next = months.map(old => {
     if (!targets.has(old[0])) return [...old];
     const copy = [...old];
-    copy[2] = Array.isArray(old[2]) ? old[2].slice(0, 3) : old[2];
+    copy[slot] = Array.isArray(old[slot]) ? old[slot].slice(0, 3) : old[slot];
     const item = byMonth.get(old[0]);
     if (!item) return copy;
-    const base = starOf(item.spGridRows);
-    if (!validNumber(base)) throw new TypeError('SP starOf returned an invalid full-grid value');
+    const gridRows = mode === 'dp' ? item.dpGridRows : item.spGridRows;
+    const base = starOf(gridRows);
+    if (!validNumber(base)) throw new TypeError(`${mode.toUpperCase()} starOf returned an invalid full-grid value`);
     const ranked = item.groups.map((group, index) => {
       const keys = new Set(group.chartKeys);
-      const reduced = item.spGridRows.filter(row => !keys.has(`${row.song_id}|${row.diff}`));
+      const reduced = gridRows.filter(row => !keys.has(`${row.song_id}|${row.diff}`));
       const score = starOf(reduced);
       return { group, index, impact: validNumber(score) ? score - base : null };
     }).sort((a, b) => {
       if (a.impact == null || b.impact == null) return a.impact == null && b.impact == null ? a.index - b.index : a.impact == null ? 1 : -1;
       return b.impact - a.impact || a.index - b.index;
     });
-    copy[2][3] = ranked.map(({ group }) => [group.tier, group.lamp, group.count, group.denominator]);
+    copy[slot][3] = ranked.map(({ group }) => [group.tier, group.lamp, group.count, group.denominator]);
     return copy;
   });
   return next;
@@ -282,6 +288,7 @@ export function replayGrowth({ id, histRows, songs, arrange, R, revision, shelf,
   let points = [];
   let previousUser = null;
   let calculationCount = 0;
+  const dpRawByMonth = new Map();
   const endpoints = new Map();
   for (const { date } of orderedRows) endpoints.set(Math.floor(date / 100), date);
   for (const [month, day] of endpoints) {
@@ -294,9 +301,10 @@ export function replayGrowth({ id, histRows, songs, arrange, R, revision, shelf,
     const hasDp = modeRows(monthRows, 1).some(item => initial.start[0] == null || item.date >= initial.start[0]);
     const hasSp = modeRows(monthRows, 0).some(item => initial.start[1] == null || item.date >= initial.start[1]);
     if (!hasDp && !hasSp) continue;
+    if (hasDp) dpRawByMonth.set(month, result.dpRawStar ?? null);
     points = appendGrowthPoint({ points, month, values: [hasDp ? result.userFields.star : null, hasSp ? result.userFields.sp_star : null] });
   }
   const growth = { v: 1, formula: GROWTH_FORMULA, rev: revision, shelfRev: shelfRevision(shelf), start: initial.start, points,
     months: aggregateGrowthMonths({ histRows: rows.map(({ row }) => row), start: initial.start, shelf }) };
-  return { growth, calculationCount, initial };
+  return { growth, calculationCount, initial, dpRawByMonth };
 }

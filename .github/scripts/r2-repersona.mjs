@@ -15,11 +15,11 @@ import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { performance } from 'node:perf_hooks';
-import { calculateOfficialScores, computeOfficialSpResult } from './official-score.mjs';
+import { calculateOfficialScores, computeOfficialSpResult, computeOfficialDpResult } from './official-score.mjs';
 import { mergeScoreHistory } from './score-history.mjs';
 import { mergeSlowUser, histGuardEnabled } from './dump-fast-publish.mjs';
 import { s3R2Client } from './r2-client.mjs';
-import { createSongMaster, loadPlaysDocument } from './persona-lib.mjs';
+import { createSongMaster, loadPlaysDocument, attachArrange, chartsFromGridRows } from './persona-lib.mjs';
 import { createHash } from 'node:crypto';
 import { GROWTH_FORMULA, replayGrowth, aggregateGrowthMonths, shelfRevision, appendGrowthPoint, alignGrowthPoints, advanceInitialStart, dateNumber, prepareFreshGrowth, applyFreshGrowth } from './growth-lib.mjs';
 
@@ -347,12 +347,15 @@ async function buildSingleGrowth(data, { histRows, revision, officialFields }, c
   const old = data.growth;
   let next;
   let fullRecheck = false;
+  let replayDpRaw = null;
+  let shelfChanged = false;
   if (!old || old.formula !== GROWTH_FORMULA) {
     if (!official) officialR = await engine.loadPersonaResources({ official: true, handDiff: false });
-    next = replayGrowth({ id, histRows, songs, arrange: [], R: officialR, revision, shelf, historyInputsFn: historyInputs, calculateFn: calculateOfficialScores }).growth;
+    const replayed = replayGrowth({ id, histRows, songs, arrange: [], R: officialR, revision, shelf, historyInputsFn: historyInputs, calculateFn: calculateOfficialScores });
+    next = replayed.growth; replayDpRaw = replayed.dpRawByMonth;
     fullRecheck = true;
   } else {
-    const shelfChanged = old.shelfRev !== revisionShelf;
+    shelfChanged = old.shelfRev !== revisionShelf;
     const lastDp = [...(old.points || [])].reverse().find(point => typeof point[1] === 'number' && Number.isFinite(point[1]))?.[1] ?? null;
     const lastSp = [...(old.points || [])].reverse().find(point => typeof point[2] === 'number' && Number.isFinite(point[2]))?.[2] ?? null;
     const starChanged = !Object.is(lastDp, currentStars.star ?? null) || !Object.is(lastSp, currentStars.sp_star ?? null);
@@ -381,10 +384,48 @@ async function buildSingleGrowth(data, { histRows, revision, officialFields }, c
   next.points = alignGrowthPoints({ points: next.points, star: currentStars.star, spStar: currentStars.sp_star });
   const finiteSp = next.points.filter(point => typeof point[2] === 'number' && Number.isFinite(point[2]));
   const targetMonths = fullRecheck ? next.points.map(point => point[0]) : (starChangedMonth(next.points) == null ? [] : [starChangedMonth(next.points)]);
+  const validDpPoints = next.points.filter(point => typeof point[1] === 'number' && Number.isFinite(point[1]));
+  // DP 별값은 한 번에 0.5초쯤 걸려, 이력만 바뀌면 마지막 DP 달만 다시 보고 과거 달은 저장된 값을 옮긴다.
+  const dpFull = replayDpRaw != null || shelfChanged || !Object.is(next.start?.[0] ?? null, old?.start?.[0] ?? null);
+  const dpTargets = dpFull ? validDpPoints.map(point => point[0]) : (old?.rev !== revision ? [validDpPoints.at(-1)?.[0]].filter(Boolean) : []);
+  const dpPrepared = prepareFreshGrowth({ id, histRows, start: next.start, shelf, songs, points: next.points, targetMonths: dpTargets, mode: 'dp' });
+  const rawTargetMonths = dpPrepared.map(item => item.month);
+  if (old && (shelfChanged || old.rev !== revision)) {
+    const oldDp = new Map((old.months || []).map(month => [month[0], month[1]]));
+    const targets = new Set(dpTargets);
+    next.months = next.months.map(month => {
+      if (targets.has(month[0]) || !Array.isArray(month[1]) || !Array.isArray(oldDp.get(month[0]))) return month;
+      const copy = [...month]; copy[1] = [...month[1].slice(0, 3), ...(oldDp.get(month[0]).length > 3 ? [oldDp.get(month[0])[3]] : [])]; return copy;
+    });
+  }
+  if (rawTargetMonths.length && !replayDpRaw) {
+    if (!official && officialR === context.R) officialR = await engine.loadPersonaResources({ official: true, handDiff: false });
+    replayDpRaw = new Map();
+    for (const month of rawTargetMonths) {
+      const index = validDpPoints.findIndex(point => point[0] === month);
+      const needed = [month, ...(index > 0 ? [validDpPoints[index - 1][0]] : [])];
+      for (const target of needed) {
+        if (replayDpRaw.has(target)) continue;
+        const prefix = histRows.filter(row => row?.[4] !== -10 && dateNumber(row?.[6] ?? row?.[5]) != null && Math.floor(dateNumber(row[6] ?? row[5]) / 100) <= target);
+        const inputs = historyInputs(id, prefix, songs, [], officialR);
+        replayDpRaw.set(target, computeOfficialDpResult(inputs.dpCharts, officialR).er?.ereterStar ?? null);
+      }
+    }
+  }
+  const fallingDpMonths = [];
+  for (const month of rawTargetMonths) {
+    const index = validDpPoints.findIndex(point => point[0] === month);
+    if (index <= 0) continue;
+    const current = replayDpRaw?.get(month), previous = replayDpRaw?.get(validDpPoints[index - 1][0]);
+    if (Number.isFinite(current) && Number.isFinite(previous) && current < previous) fallingDpMonths.push(month);
+  }
   const fallingMonths = [];
   for (let i = 1; i < finiteSp.length; i += 1) if (finiteSp[i][2] < finiteSp[i - 1][2] && targetMonths.includes(finiteSp[i][0])) fallingMonths.push(finiteSp[i][0]);
+  const fallingDpPrepared = dpPrepared.filter(item => fallingDpMonths.includes(item.month));
   const prepared = prepareFreshGrowth({ id, histRows, start: next.start, shelf, songs, points: next.points, targetMonths: fallingMonths });
-  if (prepared.length && !official && officialR === context.R) officialR = await engine.loadPersonaResources({ official: true, handDiff: false });
+  if ((prepared.length || fallingDpPrepared.length) && !official && officialR === context.R) officialR = await engine.loadPersonaResources({ official: true, handDiff: false });
+  next.months = applyFreshGrowth({ months: next.months, prepared: fallingDpPrepared, targetMonths: dpTargets, mode: 'dp',
+    starOf: rows => computeOfficialDpResult(chartsFromGridRows(attachArrange(rows, []), officialR.textageMeta), officialR).er?.ereterStar });
   next.months = applyFreshGrowth({ months: next.months, prepared, targetMonths,
     starOf: rows => computeOfficialSpResult(rows, officialR).star });
   return next;
