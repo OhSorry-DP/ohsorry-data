@@ -3,7 +3,7 @@ import { calculateOfficialScores } from './official-score.mjs';
 import { gridFromHistory } from './score-history.mjs';
 import { createHash } from 'node:crypto';
 
-export const GROWTH_FORMULA = 'dp-star+sp-star-v1';
+export const GROWTH_FORMULA = 'dp-star+sp-star-v2';
 export const INITIAL_LOAD_DEFAULTS = Object.freeze({ minCharts: 20, ratio: 0.2, maxCharts: 100, windowDays: 28, guardDays: 30 });
 
 const MODES = [{ style: 1, slot: 0 }, { style: 0, slot: 1 }];
@@ -102,7 +102,6 @@ export function alignGrowthPoints({ points, star, spStar }) {
     const indexes = next.map((point, index) => validNumber(point[slot]) ? index : -1).filter(index => index >= 0);
     if (!indexes.length) continue;
     next[indexes.at(-1)][slot] = official;
-    if (slot === 1) for (const index of indexes.slice(0, -1)) next[index][slot] = Math.min(next[index][slot], official);
   }
   return next;
 }
@@ -181,11 +180,12 @@ export function applyFreshGrowth({ months, prepared, starOf, targetMonths, mode 
       const reduced = gridRows.filter(row => !keys.has(`${row.song_id}|${row.diff}`));
       const score = starOf(reduced);
       return { group, index, impact: validNumber(score) ? score - base : null };
-    }).sort((a, b) => {
-      if (a.impact == null || b.impact == null) return a.impact == null && b.impact == null ? a.index - b.index : a.impact == null ? 1 : -1;
+    }).filter(item => validNumber(item.impact) && item.impact > 0).sort((a, b) => {
       return b.impact - a.impact || a.index - b.index;
     });
-    copy[slot][3] = ranked.map(({ group }) => [group.tier, group.lamp, group.count, group.denominator]);
+    const selected = ranked.slice(0, 3).map(({ group }) => [group.tier, group.lamp, group.count, group.denominator]);
+    if (selected.length) copy[slot][3] = selected;
+    else copy[slot] = copy[slot].slice(0, 3);
     return copy;
   });
   return next;
@@ -257,8 +257,10 @@ export function aggregateGrowthMonths({ histRows, start, shelf }) {
         || (b[3] - b[2]) - (a[3] - a[2])
         || spec.order.indexOf(a[0]) - spec.order.indexOf(b[0])
         || [3, 5, 6, 7].indexOf(a[1]) - [3, 5, 6, 7].indexOf(b[1]));
+      const distinctIncreases = increases.filter((item, index) => !increases.some((other, otherIndex) =>
+        otherIndex !== index && other[0] === item[0] && other[2] === item[2] && other[3] === item[3] && other[1] > item[1]));
       const target = monthMap.get(month) || [month, null, null];
-      target[slot + 1] = hasComparison ? [raised.size, increases.slice(0, 3), firsts] : null;
+      target[slot + 1] = hasComparison ? [raised.size, distinctIncreases.slice(0, 3), firsts] : null;
       monthMap.set(month, target);
     }
   }
@@ -288,7 +290,6 @@ export function replayGrowth({ id, histRows, songs, arrange, R, revision, shelf,
   let points = [];
   let previousUser = null;
   let calculationCount = 0;
-  const dpRawByMonth = new Map();
   const endpoints = new Map();
   for (const { date } of orderedRows) endpoints.set(Math.floor(date / 100), date);
   for (const [month, day] of endpoints) {
@@ -301,10 +302,10 @@ export function replayGrowth({ id, histRows, songs, arrange, R, revision, shelf,
     const hasDp = modeRows(monthRows, 1).some(item => initial.start[0] == null || item.date >= initial.start[0]);
     const hasSp = modeRows(monthRows, 0).some(item => initial.start[1] == null || item.date >= initial.start[1]);
     if (!hasDp && !hasSp) continue;
-    if (hasDp) dpRawByMonth.set(month, result.dpRawStar ?? null);
-    points = appendGrowthPoint({ points, month, values: [hasDp ? result.userFields.star : null, hasSp ? result.userFields.sp_star : null] });
+    const dpRawStar = validNumber(result.dpRawStar) ? Math.round(result.dpRawStar * 100) / 100 : null;
+    points = appendGrowthPoint({ points, month, values: [hasDp ? dpRawStar : null, hasSp ? result.userFields.sp_star : null] });
   }
   const growth = { v: 1, formula: GROWTH_FORMULA, rev: revision, shelfRev: shelfRevision(shelf), start: initial.start, points,
     months: aggregateGrowthMonths({ histRows: rows.map(({ row }) => row), start: initial.start, shelf }) };
-  return { growth, calculationCount, initial, dpRawByMonth };
+  return { growth, calculationCount, initial };
 }
