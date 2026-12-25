@@ -26,11 +26,21 @@ test('append replaces same month, preserves equal-value months, and rejects reve
 
 test('초기 적재 시작일은 빈 모드를 채우고 첫 대량 적재 28일 안에서만 뒤로 간다', () => {
   const bulk = (from, count, style, date) => Array.from({ length: count }, (_, i) => row(from + i, style, date));
-  const early = [row(1, 1, 20260301), ...bulk(100, 200, 1, 20260601), ...bulk(400, 150, 1, 20260605), ...bulk(100, 120, 0, 20260605)];
-  assert.deepEqual(advanceInitialStart({ histRows: early, saved: [20260301, null] }), [20260605, 20260605]);
+  const early = [row(1, 1, 20260510), ...bulk(100, 200, 1, 20260601), ...bulk(400, 150, 1, 20260605), ...bulk(100, 120, 0, 20260605)];
+  assert.deepEqual(advanceInitialStart({ histRows: early, saved: [20260510, null] }), [20260605, 20260605]);
   const late = [...early, row(900, 1, 20260801)];
   assert.deepEqual(advanceInitialStart({ histRows: late, saved: [20260601, 20260605] }), [20260601, 20260605]);
   assert.deepEqual(advanceInitialStart({ histRows: early, saved: [20260610, 20260605] }), [20260610, 20260605]);
+});
+
+test('대량 적재가 첫 기록일에서 29일이면 접고 30일이면 첫 기록일을 유지한다', () => {
+  const rows = (first, bulkDate) => [row(1, 1, first), ...Array.from({ length: 20 }, (_, i) => row(i + 10, 1, bulkDate))];
+  const folded = findInitialLoad({ histRows: rows(20260501, 20260530) }).details[0];
+  assert.equal(folded.startDate, 20260530);
+  assert.deepEqual(folded.foldedDates, [20260501, 20260530]);
+  const guarded = findInitialLoad({ histRows: rows(20260501, 20260531) }).details[0];
+  assert.equal(guarded.startDate, 20260501);
+  assert.deepEqual(guarded.foldedDates, [20260501]);
 });
 
 test('공식 별점 맞춤은 DP 과거 상한과 마지막 값만, SP 마지막 값만 바꾸며 빈 모드는 만들지 않는다', () => {

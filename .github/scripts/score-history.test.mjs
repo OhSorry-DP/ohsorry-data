@@ -377,6 +377,26 @@ test('replay independent behavior also applies to INF version zero and CSV-shape
   assert.deepEqual(csvReplay[0], [1, 0, 5, 100, 30, d, '2026-10-20', 1, null, 1500]);
 });
 
+test('replay ignores covered incoming -1, keeps higher -1, and processes it when hist already has -1', () => {
+  const known = row(1, 3, 5, 300, 33, d, '2026-10-20', 1);
+  const covered = replayScoreBuffer([known], [rest(1, { song_id: 1, diff: 3, played_version: -1,
+    date: d2, date_kst: '2026-10-20', ex_score: 300, lamp: 5 })]);
+  assert.deepEqual(covered, [known]);
+
+  const higher = replayScoreBuffer([known], [rest(2, { song_id: 1, diff: 3, played_version: -1,
+    date: d2, date_kst: '2026-10-20', ex_score: 301, lamp: 4 })]);
+  assert.equal(higher.length, 2);
+  assert.equal(higher[1][4], -1);
+  assert.equal(higher[1][3], 301);
+
+  const existingUnknown = row(1, 3, 2, 250, -1, '2026-10-21T00:00:00Z', '2026-10-21', 1);
+  const alreadyPresent = replayScoreBuffer([known, existingUnknown], [rest(3, { song_id: 1, diff: 3, played_version: -1,
+    date: '2026-10-22T00:00:00Z', date_kst: '2026-10-22', ex_score: 350, lamp: 6 })]);
+  assert.equal(alreadyPresent.length, 3);
+  assert.equal(alreadyPresent[2][4], -1);
+  assert.equal(alreadyPresent[2][3], 350);
+});
+
 test('upload filter: EX and lamp decisions', () => {
   const hist = [row(1, 0, 5, 200), row(2, 0, 5, 200), row(3, 0, 5, 200),
     row(4, 0, 5, 200), row(5, 0, 5, 200)];

@@ -256,7 +256,28 @@ export function replayScoreBuffer(histRows, restRows) {
 
   // 첫 입력을 단독 검증해 기존 오류 순서를 유지한 뒤 독립 최고값으로 반영한다.
   mergeScoreHistory([], [ordered[0].row]);
+  const normalizedIncoming = ordered.map((item, index) => normalize(item.row, 'incoming', index).row);
   const result = mergeScoreHistory(histRows, []);
+  const replayChartKey = (row) => JSON.stringify([row[0], row[1], row[7]]);
+  const initialUnknownByChart = new Set();
+  const initialBestByChart = new Map();
+  for (const row of result) {
+    if (row[7] !== 0 && row[7] !== 1) continue;
+    const ck = replayChartKey(row);
+    if (row[4] === -1) initialUnknownByChart.add(ck);
+    if (row[4] === -1 || row[4] === -10 || row[4] === 0) continue;
+    const best = initialBestByChart.get(ck) ?? { ex: -1, lamp: 0 };
+    best.ex = Math.max(best.ex, ex(row));
+    best.lamp = Math.max(best.lamp, lamp(row));
+    initialBestByChart.set(ck, best);
+  }
+  const processable = normalizedIncoming.filter((row) => {
+    if (row[4] !== -1) return true;
+    const ck = replayChartKey(row);
+    if (initialUnknownByChart.has(ck)) return true;
+    const best = initialBestByChart.get(ck);
+    return !(best && best.ex >= ex(row) && best.lamp >= lamp(row));
+  });
   const slotsByNatural = new Map();
   const bestByChart = new Map();
   const notesWaitingByChart = new Map();
@@ -290,8 +311,8 @@ export function replayScoreBuffer(histRows, restRows) {
   // the complete history; its unique non-DBR natural keys make these maps lossless.
   for (let i = 0; i < result.length; i += 1) register(i);
 
-  for (let n = 0; n < ordered.length; n += 1) {
-    const row = normalize(ordered[n].row, 'incoming', 0).row;
+  for (let n = 0; n < processable.length; n += 1) {
+    const row = processable[n];
     if (row[4] !== -10) {
       const ck = chartKey(row);
       const best = bestByChart.get(ck);
@@ -352,8 +373,7 @@ export function replayScoreBuffer(histRows, restRows) {
     }
   }
 
-  for (const item of ordered) {
-    const row = item.row;
+  for (const row of processable) {
     if (row[4] === -10) continue;
     const ck = chartKey(row);
     const notes = notesWaitingByChart.get(ck);
