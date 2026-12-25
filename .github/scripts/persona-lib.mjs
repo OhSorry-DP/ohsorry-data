@@ -808,9 +808,8 @@ function spFeatAptitude(residRows, R) {
   const residualMean = rows.length ? rows.reduce((sum, row) => sum + row.resid, 0) / rows.length : 0;
   for (const r of rows) {
     for (const f of SP_FEATS) {
-      const weightKey = ({ notes: 'NOTES', chord: 'CHORD', peak: 'PEAK', charge: 'CHARGE', scratch: 'SCRATCH', soflan: 'SOF-LAN', phrase: 'PHRASE', jack: 'JACK', trill: 'TRILL', rand: 'RAND' })[f];
       const w = R.spResidVersion === 2
-        ? (r.residWeights && Number.isFinite(r.residWeights[weightKey]) ? r.residWeights[weightKey] : 0)
+        ? (r.residWeights && Number.isFinite(r.residWeights[f]) ? r.residWeights[f] : 0)
         : (Number(r.sc[f]) || 0) / 100;
       if (w <= 0) continue;
       acc[f] += r.resid * w; wsum[f] += w;
@@ -1093,7 +1092,18 @@ export function featsFor(charts, R, isSp) {
   for (const k of Object.keys(vec)) {
     if (!k.startsWith('__') && R.weaknessLib.FEATS.includes(k)) feats[k] = vec[k];
   }
+  centerDpFeats(feats, vec);
   return Object.keys(feats).length ? feats : null;
+}
+// 신식 DP 대표축에서 본인 평균 잔차를 뺀다(SP spFeatAptitude 와 같은 식). 구식은 그대로 둔다.
+function centerDpFeats(feats, vec) {
+  if (vec.__residVersion !== 2) return;
+  const entries = (vec.__entries || []).filter((e) => e && typeof e.residual === 'number');
+  const weights = entryArrangeWeights(entries);
+  const total = entries.reduce((sum, e) => sum + weights.get(e), 0);
+  if (!total) return;
+  const mean = entries.reduce((sum, e) => sum + e.residual * weights.get(e), 0) / total;
+  for (const k of Object.keys(feats)) if (Number.isFinite(feats[k])) feats[k] -= mean;
 }
 
 // 차트 배열 → persona 필드. 표본 부족/실패 시 null.
@@ -1116,6 +1126,7 @@ export function personaFor(allCharts, R, userRow = null, plays = [], analysisOpt
     if (R.weaknessLib.FEATS.includes(k)) feats[k] = vec[k];
     else mirror[k] = vec[k];
   }
+  centerDpFeats(feats, vec);
   const analysisEntries = vec.__entries || [];
   const analysisWeights = entryArrangeWeights(analysisEntries);
   const resids = analysisEntries.filter((entry) => entry && typeof entry.residual === 'number');
