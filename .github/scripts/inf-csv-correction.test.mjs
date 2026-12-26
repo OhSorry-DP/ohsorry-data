@@ -274,7 +274,8 @@ test('R3만 correctedCharts를 올리고 같은 날은 이동하지 않는다', 
   const earlierRows = localSongs.map((song, index) =>
     csvRow(song.title, 100, index === 0 ? '2024-01-01 09:00' : '2024-01-02 09:00', '2024-01-02 12:00'));
   const earlier = compute(csv(earlierRows), histories, { songs: localSongs });
-  assert.equal(earlier.histRows.find((row) => row[0] === 500)[5], '2024-01-01T00:00:00+00:00');
+  assert.equal(earlier.histRows.find((row) => row[0] === 500 && row[3] === 100)[5], '2024-01-01T00:00:00+00:00');
+  assert.equal(earlier.histRows.find((row) => row[0] === 500 && row[2] === 4)[5], '2024-01-02T00:00:00+00:00');
   assert.equal(earlier.summary.correctedCharts, 1);
   assert.equal(earlier.summary.addedOrRaised, 0);
 
@@ -331,4 +332,54 @@ test('CSV와 무관한 곡 자료 형식 오류는 INVALID_CSV로 변환하지 �
     () => compute(csv(), [], { songs: [null] }),
     (error) => error instanceof TypeError && error.code === undefined,
   );
+});
+
+test('R3 점수일·램프일 분리와 같은 날·FAILED·승계·충돌을 확인한다', () => {
+  const localSongs = Array.from({ length: 20 }, (_, index) => ({
+    song_id: 900 + index, title: `Split ${index}`, ac: 2,
+  }));
+  const histories = localSongs.map((song, index) => historyRow(
+    song.song_id, 100, '2024-01-02T00:00:00+00:00',
+    { lamp: index === 2 ? 1 : index === 3 ? 5 : 4 },
+  ));
+  histories.push(historyRow(900, null, '2023-12-31T00:00:00+00:00', { lamp: 2 }));
+  histories.push(historyRow(904, null, '2024-01-01T00:00:00+00:00', { lamp: 2 }));
+  const rows = localSongs.map((song, index) => csvRow(
+    song.title, 100, index === 1 ? '2024-01-02 09:00' : '2024-01-01 09:00', '2024-01-02 12:00',
+  ));
+  rows[0][6] = 'HARD CLEAR';
+  rows[2][6] = 'FAILED';
+  rows[3][6] = 'EX HARD CLEAR';
+  const result = compute(csv(rows), histories, { songs: localSongs });
+  const split = result.histRows.filter((row) => row[0] === 900);
+  assert.equal(split.length, 3);
+  assert.ok(split.some((row) => row[3] === 100 && row[2] === 2 && row[6] === '2024-01-01'));
+  assert.ok(split.some((row) => row[3] === 100 && row[2] === 4 && row[6] === '2024-01-02'));
+  assert.equal(result.histRows.filter((row) => row[0] === 901 && row[3] === 100).length, 1);
+  assert.ok(result.histRows.some((row) => row[0] === 902 && row[2] === 1 && row[6] === '2024-01-01'));
+  assert.equal(result.histRows.filter((row) => row[0] === 903 && row[3] === 100).length, 2);
+  assert.equal(result.summary.conflictCharts, 1);
+  assert.equal(result.summary.correctedCharts, 18);
+});
+
+test('R4 분리 결과는 CSV 재업로드와 버퍼 재생 뒤에도 유지된다', () => {
+  const row = csvRow('Song One', 100, '2024-01-01 09:00', '2024-01-02 12:00');
+  row[6] = 'HARD CLEAR';
+  const bytes = csv([row]);
+  const bufferRow = {
+    score_id: 991, song_id: 2, diff: 0, lamp: 4, ex_score: 100, played_version: 0,
+    date: '2024-01-01T02:00:00+00:00', date_kst: '2024-01-01',
+    play_style: 0, bp: 2, note_count: 100,
+  };
+  const original = [historyRow(2, 100, bufferRow.date)];
+  const first = compute(bytes, original, { bufferRows: [bufferRow] });
+  assert.deepEqual(first.histRows.filter((row) => row[0] === 1).map((row) => [row[2], row[6]]), [
+    [0, '2024-01-01'], [5, '2024-01-02'],
+  ]);
+  const replayed = computeCorrection({
+    csvBytes: bytes, mode: 'sp', histRows: first.histRows, bufferRows: [bufferRow],
+    songs, aliases, nowMs,
+  });
+  assert.equal(replayed.summary.noChanges, true);
+  assert.deepEqual(replayed.histRows, first.histRows);
 });

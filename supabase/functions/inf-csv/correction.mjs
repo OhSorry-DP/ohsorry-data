@@ -6,7 +6,7 @@ import {
 import { normalizeAliasInputs } from '../../../.github/scripts/song-aliases.mjs';
 import normalizer from './normTitle.mjs';
 
-export const CORRECTION_RULE_VERSION = '1';
+export const CORRECTION_RULE_VERSION = '2';
 
 const CSV_DIFFICULTIES = ['BEGINNER', 'NORMAL', 'HYPER', 'ANOTHER', 'LEGGENDARIA'];
 const LAMPS = new Map([
@@ -255,7 +255,14 @@ function findR1AndR2(targets, dateGroups, csvBySong) {
 // R3는 대량 묶음의 첫 동점 기록만 옮기며 자연키 충돌은 해당 채보를 건너뛴다.
 function resolveConflictsAndMoves(keptRows, dateGroups, csvBySong, style, safeCutoff) {
   const rowsByChart = new Map();
+  const rowsByLampChart = new Map();
   for (const row of keptRows) {
+    if (row[4] === 0 && row[7] === style) {
+      const lampKey = chartKey(row);
+      const lampRows = rowsByLampChart.get(lampKey) ?? [];
+      lampRows.push(row);
+      rowsByLampChart.set(lampKey, lampRows);
+    }
     if (row[7] !== style || row[4] !== 0 || row[3] === null || row[3] <= 0
       || rowInstant(row) > BigInt(safeCutoff) * 1000n) continue;
     const key = chartKey(row);
@@ -290,10 +297,28 @@ function resolveConflictsAndMoves(keptRows, dateGroups, csvBySong, style, safeCu
 
     const csvDay = kstDate(csvChart.scoreMs);
     if (csvDay >= firstEqual[6]) continue;
+    const inheritedLamp = (rowsByLampChart.get(key) ?? [])
+      .filter((row) => row[6] <= csvDay)
+      .reduce((best, row) => Math.max(best, row[2] ?? 0), 0);
+    const lamp = Math.min(firstEqual[2] ?? 0, inheritedLamp);
+    const split = (csvChart.playedMs === null || kstDate(csvChart.playedMs) !== csvDay)
+      && (firstEqual[2] ?? 0) > 1 && lamp < (firstEqual[2] ?? 0);
+    const lampDateMs = csvChart.playedMs === null
+      ? Number(rowInstant(firstEqual) / 1000n)
+      : Math.min(csvChart.playedMs, Number(rowInstant(firstEqual) / 1000n));
+    const lampDate = split && lampDateMs < Number(rowInstant(firstEqual) / 1000n)
+      ? utcTimestamp(lampDateMs) : firstEqual[5];
+    const lampDay = split && lampDateMs < Number(rowInstant(firstEqual) / 1000n)
+      ? kstDate(lampDateMs) : firstEqual[6];
     const destinationKey = JSON.stringify([
       firstEqual[0], firstEqual[1], firstEqual[4], firstEqual[7], csvDay,
     ]);
-    if (naturalKeys.has(destinationKey)) {
+    const lampDestinationKey = JSON.stringify([
+      firstEqual[0], firstEqual[1], firstEqual[4], firstEqual[7], lampDay,
+    ]);
+    const ownKey = naturalKey(firstEqual);
+    if ((naturalKeys.has(destinationKey) && destinationKey !== ownKey)
+      || (split && naturalKeys.has(lampDestinationKey) && lampDestinationKey !== ownKey)) {
       conflicts.add(key);
       continue;
     }
@@ -301,27 +326,41 @@ function resolveConflictsAndMoves(keptRows, dateGroups, csvBySong, style, safeCu
       row: firstEqual,
       date: utcTimestamp(csvChart.scoreMs),
       day: csvDay,
+      split,
+      lamp,
+      lampDate,
+      lampDay,
     });
   }
-  return { rowsByChart, conflicts, moves };
+  return { rowsByChart, rowsByLampChart, conflicts, moves };
 }
 
 function applyMoves(keptRows, moves) {
   let correctedCharts = 0;
-  const rows = keptRows.map((row) => {
+  const rows = [];
+  for (const row of keptRows) {
     const move = moves.get(chartKey(row));
-    if (!move || move.row !== row) return [...row];
+    if (!move || move.row !== row) {
+      rows.push([...row]);
+      continue;
+    }
     const moved = [...row];
     moved[5] = move.date;
     moved[6] = move.day;
     correctedCharts += 1;
-    return moved;
-  });
+    if (move.split) {
+      moved[2] = move.lamp;
+      const lampRow = [...row];
+      lampRow[5] = move.lampDate;
+      lampRow[6] = move.lampDay;
+      rows.push(moved, lampRow);
+    } else rows.push(moved);
+  }
   return { rows, correctedCharts };
 }
 
 // R4는 안전 범위에 남은 기록보다 높은 CSV 점수만 추가한다.
-function addCsvScores(rows, rowsByChart, csvBySong, conflicts, style, safeCutoff) {
+function addCsvScores(rows, rowsByChart, rowsByLampChart, csvBySong, conflicts, style, safeCutoff) {
   const corrected = [...rows];
   const naturalKeys = new Set(
     corrected.filter((row) => row[4] !== -10).map(naturalKey),
@@ -341,10 +380,15 @@ function addCsvScores(rows, rowsByChart, csvBySong, conflicts, style, safeCutoff
 
       const timestamp = chart.scoreMs ?? chart.playedMs;
       if (timestamp === null) continue;
+      const inheritedLamp = (rowsByLampChart.get(key) ?? [])
+        .filter((row) => row[4] === 0 && row[7] === style && row[6] <= kstDate(timestamp))
+        .reduce((best, row) => Math.max(best, row[2] ?? 0), 0);
+      const split = chart.lamp >= 2 && chart.playedMs !== null
+        && kstDate(chart.playedMs) > kstDate(timestamp) && inheritedLamp < chart.lamp;
       const added = [
         songId,
         chart.diff,
-        chart.lamp,
+        split ? inheritedLamp : chart.lamp,
         chart.score,
         0,
         utcTimestamp(timestamp),
@@ -357,8 +401,24 @@ function addCsvScores(rows, rowsByChart, csvBySong, conflicts, style, safeCutoff
         conflicts.add(key);
         continue;
       }
+      let lampAdded = null;
+      if (split) {
+        lampAdded = [
+          songId, chart.diff, chart.lamp, chart.score, 0,
+          utcTimestamp(chart.playedMs), kstDate(chart.playedMs), style,
+          chart.bp, added[9],
+        ];
+        if (naturalKeys.has(naturalKey(lampAdded))) {
+          conflicts.add(key);
+          continue;
+        }
+      }
       corrected.push(added);
       naturalKeys.add(naturalKey(added));
+      if (lampAdded) {
+        corrected.push(lampAdded);
+        naturalKeys.add(naturalKey(lampAdded));
+      }
       addedOrRaised += 1;
     }
   }
@@ -533,7 +593,7 @@ export function computeCorrection({
   rejectUnsafeCorrection(targets, deletedRows, matched.csvBySong);
 
   const keptRows = normalized.histRows.filter((_, index) => !deletedRows.has(index));
-  const { rowsByChart, conflicts, moves } = resolveConflictsAndMoves(
+  const { rowsByChart, rowsByLampChart, conflicts, moves } = resolveConflictsAndMoves(
     keptRows,
     dateGroups,
     matched.csvBySong,
@@ -544,6 +604,7 @@ export function computeCorrection({
   const added = addCsvScores(
     moved.rows,
     rowsByChart,
+    rowsByLampChart,
     matched.csvBySong,
     conflicts,
     style,
