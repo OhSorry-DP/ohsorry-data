@@ -1,2 +1,6 @@
 [functions.dump-fast]
 verify_jwt = true
+
+[functions.inf-csv]
+verify_jwt = true
+import_map = "./functions/dump-fast/deno.json"
