@@ -4,7 +4,7 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { fork } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { GROWTH_FORMULA, INITIAL_LOAD_DEFAULTS, replayGrowth, findInitialLoad, dateNumber, alignGrowthPoints, prepareFreshGrowth, applyFreshGrowth } from './growth-lib.mjs';
+import { GROWTH_FORMULA, INITIAL_LOAD_DEFAULTS, replayGrowth, findInitialLoad, dateNumber, alignGrowthPoints, rankGrowthMonths } from './growth-lib.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const URLS = {
@@ -299,12 +299,12 @@ async function childRun(message) {
     const fallingMonths = finiteSp.slice(1).filter((point, index) => Math.round(point[2] * 100) < Math.round(finiteSp[index][2] * 100)).map(point => point[0]);
     const finiteDp = alignedPoints.filter(point => typeof point[1] === 'number' && Number.isFinite(point[1]));
     const fallingDpMonths = finiteDp.slice(1).filter((point, index) => Math.round(point[1] * 100) < Math.round(finiteDp[index][1] * 100)).map(point => point[0]);
-    const dpPrepared = prepareFreshGrowth({ id, histRows, start: first.growth.start, shelf: built, songs, points: alignedPoints, targetMonths: fallingDpMonths, mode: 'dp' });
-    const prepared = prepareFreshGrowth({ id, histRows, start: first.growth.start, shelf: built, songs, points: alignedPoints, targetMonths: fallingMonths });
-    const alignedGrowth = { ...first.growth, points: alignedPoints,
-      months: applyFreshGrowth({ months: applyFreshGrowth({ months: first.growth.months, prepared: dpPrepared, targetMonths, mode: 'dp',
-        starOf: rows => computeOfficialDpResult(chartsFromGridRows(attachArrange(rows, []), R.textageMeta), R).er?.ereterStar }), prepared, targetMonths,
-        starOf: rows => computeOfficialSpResult(rows, R).star }) };
+    const rankedMonths = rankGrowthMonths({ id, histRows, songs, shelf: built, start: first.growth.start, points: alignedPoints,
+      months: first.growth.months, oldMonths: [], riseTargets: { dp: targetMonths, sp: targetMonths },
+      fallTargets: { dp: fallingDpMonths, sp: fallingMonths }, rawStars: first.rawStars,
+      starOf: { dp: rows => computeOfficialDpResult(chartsFromGridRows(attachArrange(rows, []), R.textageMeta), R).er?.ereterStar,
+        sp: rows => computeOfficialSpResult(rows, R).star } });
+    const alignedGrowth = { ...first.growth, points: alignedPoints, months: rankedMonths };
     result.status = 'ok'; result.growth = alignedGrowth; result.initialData = [
       { id, start: first.initial.start, validMonthCounts: validMonthCounts(first.initial.start), onePointAfterInitial: validMonthCounts(first.initial.start).map(count => count === 1), details: first.initial.details.map((d, slot) => ({ ...d, startChanged: JSON.stringify(d.startDate) !== JSON.stringify(fixed.details[slot].startDate) })) },
       { id, start: fixed.start, validMonthCounts: validMonthCounts(fixed.start), onePointAfterInitial: validMonthCounts(fixed.start).map(count => count === 1), details: fixed.details.map((d, slot) => ({ ...d, startChanged: JSON.stringify(d.startDate) !== JSON.stringify(first.initial.details[slot].startDate) })) },

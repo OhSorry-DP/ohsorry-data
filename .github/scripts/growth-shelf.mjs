@@ -866,7 +866,7 @@ var init_profile = __esm({
       spReachNoRecord: ["\uAE30\uB85D \uC5C6\uC74C", "\u8A18\u9332\u306A\u3057", "No record"],
       statsTitle: ["Stats", "Stats", "Stats"],
       growthTitle: ["\uC6D4\uBCC4 \uC131\uC7A5", "\u6708\u5225\u306E\u6210\u9577", "Monthly growth"],
-      growthFreshTitle: ["\uC0C8\uB85C \uCE5C \u260612", "\u65B0\u305F\u306B\u30D7\u30EC\u30FC\u3057\u305F\u260612", "Newly played \u260612"],
+      growthShortfall: ["\uBBF8\uB2EC {count}\uACE1", "\u672A\u9054\u6210 {count}\u8B5C\u9762", "{count} charts short"],
       growthLampCount: ["\uB7A8\uD504 \uC0C1\uC2B9 {count}\uACE1", "\u30E9\u30F3\u30D7\u4E0A\u6607 {count}\u8B5C\u9762", "{count} charts with lamp gains"],
       growthNoRecord: ["\uBE44\uAD50\uD560 \uAE30\uB85D \uC5C6\uC74C", "\u6BD4\u8F03\u3067\u304D\u308B\u8A18\u9332\u306A\u3057", "No comparable record"],
       growthFirst: ["\uCCAB \uC9C4\uC785", "\u521D\u5230\u9054", "first reached"],

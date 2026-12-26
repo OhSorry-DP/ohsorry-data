@@ -21,7 +21,7 @@ import { mergeSlowUser, histGuardEnabled } from './dump-fast-publish.mjs';
 import { s3R2Client } from './r2-client.mjs';
 import { createSongMaster, loadPlaysDocument, attachArrange, chartsFromGridRows } from './persona-lib.mjs';
 import { createHash } from 'node:crypto';
-import { GROWTH_FORMULA, replayGrowth, aggregateGrowthMonths, shelfRevision, appendGrowthPoint, alignGrowthPoints, advanceInitialStart, dateNumber, prepareFreshGrowth, applyFreshGrowth } from './growth-lib.mjs';
+import { GROWTH_FORMULA, replayGrowth, aggregateGrowthMonths, shelfRevision, appendGrowthPoint, alignGrowthPoints, advanceInitialStart, dateNumber, rankGrowthMonths } from './growth-lib.mjs';
 
 const validId = (value) => /^[A-Za-z0-9]+$/.test(String(value || ''));
 const lightGuardOn = () => process.env.FAST_DUMP_LIGHT_GUARD === '1';
@@ -346,24 +346,23 @@ async function buildSingleGrowth(data, { histRows, revision, officialFields }, c
   const currentStars = official ? officialFields : data.user;
   const old = data.growth;
   let next;
-  let fullRecheck = false;
   let replayedAll = false;
   let shelfChanged = false;
-  let starChanged = false;
+  let dpStarChanged = false;
+  let spStarChanged = false;
   let historyChanged = false;
   if (!old || old.formula !== GROWTH_FORMULA) {
     if (!official) officialR = await engine.loadPersonaResources({ official: true, handDiff: false });
     const replayed = replayGrowth({ id, histRows, songs, arrange: [], R: officialR, revision, shelf, historyInputsFn: historyInputs, calculateFn: calculateOfficialScores });
     next = replayed.growth; replayedAll = true;
-    fullRecheck = true;
   } else {
     shelfChanged = old.shelfRev !== revisionShelf;
     const lastDp = [...(old.points || [])].reverse().find(point => typeof point[1] === 'number' && Number.isFinite(point[1]))?.[1] ?? null;
     const lastSp = [...(old.points || [])].reverse().find(point => typeof point[2] === 'number' && Number.isFinite(point[2]))?.[2] ?? null;
-    starChanged = !Object.is(lastDp, currentStars.star ?? null) || !Object.is(lastSp, currentStars.sp_star ?? null);
-    if (old.rev === revision && !shelfChanged && !starChanged) return old;
+    dpStarChanged = !Object.is(lastDp, currentStars.star ?? null);
+    spStarChanged = !Object.is(lastSp, currentStars.sp_star ?? null);
+    if (old.rev === revision && !shelfChanged && !dpStarChanged && !spStarChanged) return old;
     historyChanged = old.rev !== revision;
-    fullRecheck = shelfChanged || historyChanged;
     const points = (old.points || []).map(point => [...point]);
     if (old.rev !== revision) {
       const dateOf = row => dateNumber(row[6] ?? row[5]);
@@ -381,29 +380,16 @@ async function buildSingleGrowth(data, { histRows, revision, officialFields }, c
     }
     next ||= { ...old };
     if (old.rev !== revision) next.start = advanceInitialStart({ histRows, saved: old.start });
-    if (shelfChanged || old.rev !== revision) next.months = aggregateGrowthMonths({ histRows, start: next.start, shelf });
+    if (shelfChanged || old.rev !== revision) next.months = aggregateGrowthMonths({ histRows, start: next.start, shelf, allIncreases: true });
     next.rev = revision; next.shelfRev = revisionShelf;
   }
   next.points = alignGrowthPoints({ points: next.points, star: currentStars.star, spStar: currentStars.sp_star });
-  const targetMonths = fullRecheck ? next.points.map(point => point[0]) : (starChangedMonth(next.points) == null ? [] : [starChangedMonth(next.points)]);
   const dateOf = row => dateNumber(row?.[6] ?? row?.[5]);
   const dpStartChanged = !Object.is(next.start?.[0] ?? null, old?.start?.[0] ?? null);
+  const spStartChanged = !Object.is(next.start?.[1] ?? null, old?.start?.[1] ?? null);
   const prevLast = [...(old?.points || [])].reverse().find(point => typeof point[1] === 'number' && Number.isFinite(point[1]))?.[0] ?? null;
   const curLast = [...next.points].reverse().find(point => typeof point[1] === 'number' && Number.isFinite(point[1]))?.[0] ?? null;
   const restored = !replayedAll && prevLast != null && curLast != null && curLast > prevLast ? prevLast : null;
-  let dpTargets;
-  if (replayedAll || shelfChanged || dpStartChanged) dpTargets = next.points.map(point => point[0]);
-  else if (historyChanged) dpTargets = [...new Set([restored, curLast].filter(month => month != null))];
-  else if (starChanged) dpTargets = curLast == null ? [] : [curLast];
-  else dpTargets = [];
-  if (old && (shelfChanged || old.rev !== revision)) {
-    const oldDp = new Map((old.months || []).map(month => [month[0], month[1]]));
-    const targets = new Set(dpTargets);
-    next.months = next.months.map(month => {
-      if (targets.has(month[0]) || !Array.isArray(month[1]) || !Array.isArray(oldDp.get(month[0]))) return month;
-      const copy = [...month]; copy[1] = [...month[1].slice(0, 3), ...(oldDp.get(month[0]).length > 3 ? [oldDp.get(month[0])[3]] : [])]; return copy;
-    });
-  }
   if (restored != null) {
     if (!official && officialR === context.R) officialR = await engine.loadPersonaResources({ official: true, handDiff: false });
     const prefix = histRows.filter(row => row?.[4] !== -10 && dateOf(row) != null && Math.floor(dateOf(row) / 100) <= restored);
@@ -412,30 +398,54 @@ async function buildSingleGrowth(data, { histRows, revision, officialFields }, c
     const restoredStar = Number.isFinite(rawStar) ? Math.round(rawStar * 100) / 100 : null;
     next.points = next.points.map(point => point[0] === restored ? [point[0], restoredStar, point[2]] : point);
   }
-  const validDpPoints = next.points.filter(point => typeof point[1] === 'number' && Number.isFinite(point[1]));
-  const dpPrepared = prepareFreshGrowth({ id, histRows, start: next.start, shelf, songs, points: next.points, targetMonths: dpTargets, mode: 'dp' });
-  const fallingDpMonths = [];
-  for (const month of dpTargets) {
-    const index = validDpPoints.findIndex(point => point[0] === month);
-    if (index <= 0) continue;
-    if (Math.round(validDpPoints[index][1] * 100) < Math.round(validDpPoints[index - 1][1] * 100)) fallingDpMonths.push(month);
-  }
-  const fallingMonths = [];
-  const finiteSp = next.points.filter(point => typeof point[2] === 'number' && Number.isFinite(point[2]));
-  for (let i = 1; i < finiteSp.length; i += 1) if (Math.round(finiteSp[i][2] * 100) < Math.round(finiteSp[i - 1][2] * 100) && targetMonths.includes(finiteSp[i][0])) fallingMonths.push(finiteSp[i][0]);
-  const fallingDpPrepared = dpPrepared.filter(item => fallingDpMonths.includes(item.month));
-  const prepared = prepareFreshGrowth({ id, histRows, start: next.start, shelf, songs, points: next.points, targetMonths: fallingMonths });
-  if ((prepared.length || fallingDpPrepared.length) && !official && officialR === context.R) officialR = await engine.loadPersonaResources({ official: true, handDiff: false });
-  next.months = applyFreshGrowth({ months: next.months, prepared: fallingDpPrepared, targetMonths: dpTargets, mode: 'dp',
-    starOf: rows => computeOfficialDpResult(chartsFromGridRows(attachArrange(rows, []), officialR.textageMeta), officialR).er?.ereterStar });
-  next.months = applyFreshGrowth({ months: next.months, prepared, targetMonths,
-    starOf: rows => computeOfficialSpResult(rows, officialR).star });
+  const modeTargets = mode => {
+    const pointIndex = mode === 'dp' ? 1 : 2;
+    const startChanged = mode === 'dp' ? dpStartChanged : spStartChanged;
+    const oldLast = [...(old?.points || [])].reverse().find(point => validGrowthNumber(point[pointIndex]))?.[0] ?? null;
+    const lastDate = histRows.filter(row => row?.[7] === (mode === 'dp' ? 1 : 0) && row?.[4] !== -10 && dateOf(row) != null)
+      .reduce((best, row) => Math.max(best, dateOf(row)), 0);
+    const currentLastMonth = lastDate ? Math.floor(lastDate / 100) : null;
+    let targets = [];
+    if (replayedAll || shelfChanged || startChanged) targets = next.months.filter(month => Array.isArray(month[pointIndex])).map(month => month[0]);
+    else if (historyChanged) {
+      if (oldLast == null) targets = next.months.filter(month => Array.isArray(month[pointIndex])).map(month => month[0]);
+      else {
+        // 이력 변경은 옛 모드 마지막 유효 점부터 다시 계산하므로 그보다 앞선 과거 수정은 반영하지 않는 증분 근사다.
+        targets = next.points.filter(point => point[0] >= oldLast && (currentLastMonth == null || point[0] <= currentLastMonth)
+          && validGrowthNumber(point[pointIndex])).map(point => point[0]);
+      }
+    }
+    const modeSlot = mode === 'dp' ? 1 : 2;
+    const oldMonthMap = new Map((old?.months || []).map(month => [month[0], month]));
+    const missing = next.months.filter(month => Array.isArray(month[modeSlot])
+      && !Array.isArray(oldMonthMap.get(month[0])?.[modeSlot]?.[1])).map(month => month[0]);
+    return [...new Set([...targets, ...missing])];
+  };
+  const modeLastTarget = mode => {
+    const pointIndex = mode === 'dp' ? 1 : 2;
+    const last = [...next.points].reverse().find(point => validGrowthNumber(point[pointIndex]));
+    return last ? [last[0]] : [];
+  };
+  const dpRiseTargets = modeTargets('dp');
+  const spRiseTargets = modeTargets('sp');
+  const dpFallTargets = replayedAll || shelfChanged || historyChanged || dpStartChanged ? dpRiseTargets
+    : dpStarChanged ? modeLastTarget('dp') : [];
+  const spFallTargets = replayedAll || shelfChanged || historyChanged || spStartChanged ? spRiseTargets
+    : spStarChanged ? modeLastTarget('sp') : [];
+  if (dpRiseTargets.length || spRiseTargets.length || dpFallTargets.length || spFallTargets.length
+    || replayedAll || shelfChanged || historyChanged || dpStartChanged || spStartChanged) {
+    const hasCalculationTarget = dpRiseTargets.length || spRiseTargets.length || dpFallTargets.length || spFallTargets.length;
+    if (hasCalculationTarget && !official && officialR === context.R) officialR = await engine.loadPersonaResources({ official: true, handDiff: false });
+    next.months = rankGrowthMonths({ id, histRows, songs, shelf, start: next.start, points: next.points,
+      months: next.months, oldMonths: old?.months || [],
+      riseTargets: { dp: dpRiseTargets, sp: spRiseTargets }, fallTargets: { dp: dpFallTargets, sp: spFallTargets },
+      starOf: { dp: rows => computeOfficialDpResult(chartsFromGridRows(attachArrange(rows, []), officialR.textageMeta), officialR).er?.ereterStar,
+        sp: rows => computeOfficialSpResult(rows, officialR).star } });
+  } else if (old?.months) next.months = old.months.map(month => [...month]);
   return next;
 }
 
-function starChangedMonth(points) {
-  return [...points].reverse().find(point => typeof point[2] === 'number' && Number.isFinite(point[2]))?.[0] ?? null;
-}
+const validGrowthNumber = value => typeof value === 'number' && Number.isFinite(value);
 
 async function runSingle(id, deps = {}) {
   if (!validId(id)) throw new Error('Invalid single-user id');
