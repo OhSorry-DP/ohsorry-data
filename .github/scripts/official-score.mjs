@@ -144,5 +144,5 @@ export function calculateOfficialScores({ id, inputs, R, previousUser, previousO
       if (!own(userFields, key)) userFields[key] = null;
     }
   }
-  return { userFields, osPattern, dpRawStar: er?.ereterStar ?? null };
+  return { userFields, osPattern, dpRawStar: er?.ereterStar ?? null, spRawStar: spResult?.star ?? null };
 }

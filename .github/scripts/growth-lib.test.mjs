@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { advanceInitialStart, alignGrowthPoints, appendGrowthPoint, aggregateGrowthMonths, findInitialLoad, replayGrowth, shelfRevision, prepareFreshGrowth, applyFreshGrowth } from './growth-lib.mjs';
+import { advanceInitialStart, alignGrowthPoints, appendGrowthPoint, aggregateGrowthMonths, findInitialLoad, replayGrowth, shelfRevision, rankGrowthMonths } from './growth-lib.mjs';
 import { calculateOfficialScores } from './official-score.mjs';
 
 const row = (song, style, date, { version = 34, lamp = 2, ex = 1500, bp = 20, notes = 1000 } = {}) =>
@@ -64,7 +64,7 @@ test('replay is monthly, limits prefixes, carries previous fields, and stores tw
     } });
   assert.deepEqual(seen, [[[1, 2, 1], null, false]]);
   assert.deepEqual(result.growth.points, [[202610, null, 7]]);
-  assert.equal('dpRawByMonth' in result, false);
+  assert.deepEqual(result.rawStars, [[202610, null, null]]);
   assert.equal(result.calculationCount, 1);
 });
 
@@ -79,6 +79,32 @@ test('monthly ramp first entry and increase use shelf denominator thresholds', (
   const months = aggregateGrowthMonths({ histRows, start: [null, null], shelf });
   assert.deepEqual(months, [[202610, [0, [], [['12.1', 3]]], null], [202611, [2, [['12.1', 3, 1, 2, 10]], [['12.1', 5]]], null]]);
   assert.equal(shelfRevision(shelf).length, 64);
+});
+
+test('상승은 영향도 순으로 재정렬하고 음수는 빼며 0은 기존 비율 순서를 유지한다', () => {
+  const histRows = [];
+  const tiers = {};
+  const songs = [];
+  for (let song = 1; song <= 8; song += 1) {
+    histRows.push(row(song, 1, 20261010, { lamp: song <= 4 ? 3 : 2 }));
+    if (song > 4) histRows.push(row(song, 1, 20261110, { lamp: 3 }));
+    tiers[`${song}|3`] = String(song <= 4 ? song : song - 4);
+    songs.push({ song_id: song, textage_song_id: String(song), title: `s${song}` });
+  }
+  for (const item of histRows) item[6] = `${String(item[6]).slice(0, 4)}-${String(item[6]).slice(4, 6)}-${String(item[6]).slice(6, 8)}`;
+  const shelf = { dp: { order: ['1', '2', '3', '4'], totals: { 1: 40, 2: 10, 3: 10, 4: 10 }, tiers },
+    sp: { order: [], totals: {}, tiers: {} } };
+  const months = aggregateGrowthMonths({ histRows, start: [null, null], shelf, allIncreases: true });
+  const ranked = rankGrowthMonths({ id: 'x', histRows, songs, shelf, start: [null, null], months, oldMonths: [],
+    points: [[202610, 90, null], [202611, 100, null]], riseTargets: { dp: [202611], sp: [] }, fallTargets: {},
+    rawStars: [[202610, 90, null], [202611, 100, null]],
+    starOf: { dp: grid => {
+      if (grid.some(item => item.song_id === 5 && item.lamp === 2)) return 99;
+      if (grid.some(item => item.song_id === 6 && item.lamp === 2)) return 101;
+      return 100;
+    }, sp: () => null } });
+  assert.deepEqual(ranked[1][1][1], [['1', 3, 1, 2, 40], ['3', 3, 1, 2, 10], ['4', 3, 1, 2, 10]]);
+  assert.deepEqual(aggregateGrowthMonths({ histRows, start: [null, null], shelf })[1][1][1].length, 3);
 });
 
 test('partial initial month uses its end date as baseline, separates non-tier lamps, and respects denominator 9', () => {
@@ -126,90 +152,46 @@ test('includeOsPattern false preserves userFields and skips the feature kernel',
     calculateOfficialScores(base).userFields);
 });
 
-test('fresh SP growth excludes initial plays and counts first-play charts once at their month-end best lamp', () => {
-  const histRows = [row(1, 0, 20260101, { lamp: 7 }), row(5, 0, 20260210, { lamp: 2 }),
-    row(2, 0, 20260302, { lamp: 2 }), row(2, 0, 20260320, { lamp: 7 }),
-    row(3, 0, 20260303, { lamp: 2 }), row(3, 0, 20260325, { lamp: 6 }),
-    row(4, 0, 20260305, { lamp: 2, version: -10 })];
+test('SP 하드·FAILED 묶음은 같은 EXH 미달로 합쳐 영향도를 다시 매기고 FC 미달도 보존한다', () => {
+  const histRows = [row(1, 0, 20260402, { lamp: 4 }), row(2, 0, 20260403, { lamp: 1 }),
+    row(3, 0, 20260404, { lamp: 6 }), row(4, 0, 20260405, { lamp: 2 }), row(5, 0, 20260406, { lamp: 8 })];
   for (const item of histRows) item[6] = `${String(item[6]).slice(0, 4)}-${String(item[6]).slice(4, 6)}-${String(item[6]).slice(6, 8)}`;
-  const shelf = { sp: { order: ['S'], totals: { S: 5 }, tiers: { '1|3': 'S', '2|3': 'S', '3|3': 'S', '4|3': 'S', '5|3': 'S' } } };
-  const songs = [1, 2, 3, 4, 5].map(song_id => ({ song_id, textage_song_id: String(song_id), title: `song${song_id}` }));
-  const prepared = prepareFreshGrowth({ id: 'x', histRows, start: [null, 20260101], shelf, songs,
-    points: [[202602, 10, 9], [202603, 10, 8]], targetMonths: [202603] });
-  assert.equal(prepared.length, 1);
-  assert.equal(prepared[0].month, 202603);
-  assert.deepEqual(prepared[0].groups, [
-    { tier: 'S', lamp: 6, count: 1, denominator: 5, chartKeys: ['3|3'] },
-    { tier: 'S', lamp: 7, count: 1, denominator: 5, chartKeys: ['2|3'] },
-  ]);
-});
-
-test('fresh SP growth ranks whole-group impacts after aligned drops and preserves invalid and negative impacts', () => {
-  const points = alignGrowthPoints({ points: [[202601, 1, 10], [202602, 1, null], [202603, 1, 8], [202604, 1, 9]], star: null, spStar: 7 });
-  const fallingMonths = points.filter((point, index) => point[2] != null && points.slice(0, index).reverse().find(old => old[2] != null)?.[2] > point[2]).map(point => point[0]);
-  assert.deepEqual(fallingMonths, [202603, 202604]);
-  const rows = [{ song_id: 1, diff: 3 }, { song_id: 2, diff: 3 }, { song_id: 3, diff: 3 }, { song_id: 4, diff: 3 }];
-  const prepared = [{ month: 202604, spGridRows: rows, groups: [
-    { tier: 'S', lamp: 3, count: 2, denominator: 4, chartKeys: ['1|3', '2|3'] },
-    { tier: 'S', lamp: 4, count: 1, denominator: 4, chartKeys: ['3|3'] },
-    { tier: 'S', lamp: 5, count: 1, denominator: 4, chartKeys: ['4|3'] },
-    { tier: 'S', lamp: 6, count: 1, denominator: 4, chartKeys: ['1|3'] },
-    { tier: 'S', lamp: 7, count: 1, denominator: 4, chartKeys: ['2|3'] },
-    { tier: 'S', lamp: 8, count: 1, denominator: 4, chartKeys: ['3|3'] },
-  ] }];
-  const score = grid => {
-    if (grid.length === 4) return 100;
-    if (!grid.some(row => row.song_id === 1) && !grid.some(row => row.song_id === 2)) return 97;
-    if (!grid.some(row => row.song_id === 3)) return 108;
-    if (!grid.some(row => row.song_id === 4)) return null;
-    if (!grid.some(row => row.song_id === 2)) return 102;
-    if (!grid.some(row => row.song_id === 1)) return 100;
-    return 100;
+  const songs = [1, 2, 3, 4, 5].map(song_id => ({ song_id, textage_song_id: String(song_id), title: `s${song_id}` }));
+  const shelf = { dp: { order: [], totals: {}, tiers: {} },
+    sp: { order: ['S'], totals: { S: 10 }, tiers: Object.fromEntries(songs.map(song => [`${song.song_id}|3`, 'S'])) } };
+  const points = [[202603, null, 100], [202604, null, 90]];
+  const months = [[202604, null, [0, [], []]]];
+  const star = grid => {
+    const has1 = grid.some(item => item.song_id === 1), has2 = grid.some(item => item.song_id === 2), has3 = grid.some(item => item.song_id === 3);
+    if (!has1 && !has2) return 99;
+    if (!has1) return 92;
+    if (!has2) return 94;
+    if (!has3) return 96;
+    const a = grid.find(item => item.song_id === 1)?.lamp;
+    const b = grid.find(item => item.song_id === 2)?.lamp;
+    const c = grid.find(item => item.song_id === 3)?.lamp;
+    if ((has1 && a === 5) || (has2 && b === 5)) return 91;
+    if (c === 7) return 91;
+    return 90;
   };
-  const months = [[202604, [0, [], []], [0, [], [], [['old', 1, 1, 4]]]], [202605, [0, [], []], [0, [], []]]];
-  const applied = applyFreshGrowth({ months, prepared, targetMonths: [202604, 202605], starOf: score });
-  assert.deepEqual(applied[0][2][3], [['S', 4, 1, 4], ['S', 8, 1, 4], ['S', 7, 1, 4]]);
-  assert.equal(applied[1][2].length, 3);
-  assert.deepEqual(months[0][2][3], [['old', 1, 1, 4]]);
-  assert.throws(() => applyFreshGrowth({ months: [[202604, [0, [], []], [0, [], []]]], prepared,
-    targetMonths: [202604], starOf: () => Infinity }), TypeError);
-  const invalidLast = applyFreshGrowth({ months: [[202604, [0, [], []], [0, [], []]]], prepared,
-    targetMonths: [202604], starOf: grid => grid.length === 4 ? 100 : grid.some(row => row.song_id === 4) ? 100 : null });
-  assert.equal(invalidLast[0][2].length, 3);
-  assert.equal(invalidLast[0][2][3], undefined);
+  const ranked = rankGrowthMonths({ id: 'x', histRows, songs, shelf, start: [null, null], points, months, oldMonths: [],
+    fallTargets: { sp: [202604] }, starOf: { dp: () => null, sp: star } });
+  assert.deepEqual(ranked.find(month => month[0] === 202604)[2][3], [['S', 5, 2, 10], ['S', 7, 1, 10]]);
 });
 
-test('fresh DP growth uses raw monthly drops, skips null SP-only months, and leaves SP serialization unchanged', () => {
-  const histRows = [row(1, 1, 20260101, { lamp: 3 }), row(8, 0, 20260210, { lamp: 3 }),
-    row(2, 1, 20260302, { lamp: 3 }), row(3, 1, 20260402, { lamp: 3 })];
-  for (const item of histRows) item[6] = `${String(item[6]).slice(0, 4)}-${String(item[6]).slice(4, 6)}-${String(item[6]).slice(6, 8)}`;
-  const shelf = { dp: { order: ['12.1'], totals: { '12.1': 20 }, tiers: { '2|3': '12.1', '3|3': '12.1' } },
+test('DP rank uses raw month-end star, retains other-mode data, and allows FC as the missing target', () => {
+  const histRows = [row(2, 1, 20260302, { lamp: 6 })];
+  histRows[0][6] = '2026-03-02';
+  const songs = [{ song_id: 2, textage_song_id: '2', title: 's2' }];
+  const shelf = { dp: { order: ['12.1'], totals: { '12.1': 20 }, tiers: { '2|3': '12.1' } },
     sp: { order: [], totals: {}, tiers: {} } };
-  const songs = [1, 2, 3, 8].map(song_id => ({ song_id, textage_song_id: String(song_id), title: `song${song_id}` }));
-  const replayed = replayGrowth({ id: 'x', histRows, songs,
-    arrange: [], R: {}, revision: 'r1', shelf, historyInputsFn: (_id, prefix) => ({ month: Number(prefix.at(-1)[6].replaceAll('-', '').slice(0, 6)) }),
-    calculateFn: ({ inputs }) => ({ userFields: { star: 5, sp_star: inputs.month === 202602 ? 7 : 8 },
-      dpRawStar: ({ 202601: 10.004, 202603: 9.996, 202604: 10.01 })[inputs.month] ?? null }) });
-  assert.deepEqual(replayed.growth.points, [[202601, 10, null], [202602, null, 7], [202603, 10, null], [202604, 10.01, null]]);
-  assert.equal('dpRawByMonth' in replayed, false);
-  const points = replayed.growth.points;
-  const targetMonths = [202601, 202603, 202604];
-  const prepared = prepareFreshGrowth({ id: 'x', histRows, start: replayed.growth.start, shelf, songs: [1, 2, 3, 8].map(song_id => ({ song_id, textage_song_id: String(song_id), title: `song${song_id}` })), points,
-    targetMonths: [202603], mode: 'dp' });
-  assert.equal(prepared[0].month, 202603);
-  assert.ok(Array.isArray(prepared[0].dpGridRows));
-  const months = aggregateGrowthMonths({ histRows, start: replayed.growth.start, shelf });
-  for (const item of months) item[2] = [0, [], [], ['sp-preserved']];
-  const spBefore = JSON.stringify(months.map(item => item[2]));
-  let scoreCalls = 0;
-  const applied = applyFreshGrowth({ months, prepared, targetMonths, mode: 'dp', starOf: () => scoreCalls++ === 0 ? 10 : 12 });
-  assert.deepEqual(applied.find(item => item[0] === 202603)[1][3], [['12.1', 3, 1, 20]]);
-  assert.equal(applied.find(item => item[0] === 202604)[1].length, 3);
-  assert.equal(JSON.stringify(applied.map(item => item[2])), spBefore);
-  assert.equal(JSON.stringify(months.map(item => item[2])), spBefore);
-  const adjusted = alignGrowthPoints({ points: [[202601, 10, null], [202602, null, 4], [202603, 9.99, null], [202604, 10.01, null]], star: 10.014, spStar: null });
-  assert.deepEqual(adjusted, [[202601, 10, null], [202602, null, 4], [202603, 9.99, null], [202604, 10.014, null]]);
-  assert.equal(Math.round(adjusted[2][1] * 100) < Math.round(adjusted[0][1] * 100), true);
-  assert.equal(Math.round(adjusted[3][1] * 100) < Math.round(adjusted[2][1] * 100), false);
+  const points = [[202602, 10, null], [202603, 9, null]];
+  const months = [[202603, [0, [['12.1', 7, 1, 1, 20]], []], [0, [], [], [['keep', 2, 1, 4]]]]];
+  const ranked = rankGrowthMonths({ id: 'x', histRows, songs, shelf, start: [null, null], points, months,
+    oldMonths: [[202603, [0, [], []], [0, [], [], [['keep', 2, 1, 4]]]]],
+    riseTargets: { dp: [202603] }, fallTargets: { dp: [202603] }, rawStars: [[202603, 9, null]],
+    starOf: { dp: grid => !grid.length ? 10 : grid.some(item => item.lamp === 7) ? 9.01 : 9, sp: () => null } });
+  assert.deepEqual(ranked.find(month => month[0] === 202603)[1][3], [['12.1', 7, 1, 20]]);
+  assert.deepEqual(ranked.find(month => month[0] === 202603)[2][3], [['keep', 2, 1, 4]]);
 });
 
