@@ -131,6 +131,14 @@ https://data.iidx.in/version.json
 
 ## 변경 이력
 
+### 2026-12-26 — INF 공식 CSV 로 기록을 교정하는 Edge 함수 `inf-csv`
+
+- `supabase/functions/inf-csv` 가 미리보기·적용·되돌리기를 처리한다. 적용은 백업(`backup/inf-csv/{id}/`) → `scores` 의 섞인 행 정확 삭제 → `hist/{id}.json` 조건부 저장 순서이며, 미리보기 뒤에 기록이 바뀌었으면 멈춘다.
+- 공식 CSV 는 이름 속 따옴표를 감싸지 않고 그대로 쓴다. 표준 CSV 해석기를 쓰면 안 된다.
+- 덤프는 기록을 게시하기 직전에 `scores` 를 다시 읽어, 그 사이 교정으로 지워진 행을 되살리지 않는다.
+- `pending/{id}.json` 에 `growthReplayGeneration` 이 있으면 성장 추이를 처음부터 다시 계산하고, 성공한 뒤 표시를 지운다.
+- 배포하려면 Edge 비밀값 `INF_CSV_SECRET`(웹 Pages 와 같은 값)과 ohSorryAdmin `sql/35` 의 함수 정의가 먼저 필요하다.
+
 ### 2026-12-26 — 유저 기록 파일은 10분 넘게 묵은 ETag 메모를 먼저 확인
 
 - `user/`·`hist/`·`best/`·`uslice/` 는 ETag 메모가 10분을 넘으면 R2 의 새 ETag 를 확인한 뒤 응답한다. 갱신 뒤 처음 여는 사람에게 최대 하루 지난 기록이 나가던 문제를 고쳤다(곡 상세 「점수 변화」 그래프에서 가져온 이력이 빠져 보임).
