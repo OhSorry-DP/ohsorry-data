@@ -321,6 +321,121 @@ test('official=false hist 부재와 성장 계산 실패는 persona 저장을 �
   }
 });
 
+test('pending growth replay 표시는 강제 재생 성공 후 캡처한 필드만 ETag 조건부 제거한다', async () => {
+  const data = { ...baseData(), growth: { rev: 'old', months: [[202610, ['reuse']]] } };
+  const pending = { generation: '9', growthReplayGeneration: '12', keep: { value: 1 } };
+  const client = makeClient(data);
+  let pendingReads = 0, forceReplay;
+  const originalRead = client.read.bind(client), originalPut = client.put.bind(client);
+  client.read = async key => key === `pending/${id}.json`
+    ? (++pendingReads, { body: JSON.stringify(pending), etag: '"pending-12"' }) : originalRead(key);
+  client.put = async (key, body, etag) => {
+    if (key === `pending/${id}.json`) {
+      assert.equal(etag, '"pending-12"');
+      const saved = JSON.parse(body);
+      assert.deepEqual(saved, { generation: '9', keep: { value: 1 } });
+      return;
+    }
+    return originalPut(key, body, etag);
+  };
+  const result = await updateSinglePersona(id, { client, calculate: async () => ({ persona: { replayed: true } }),
+    growthUpdate: async (_data, args) => { forceReplay = args.forceReplay; return { rev: 'full-replay', months: [[202610, ['fresh']]] }; } });
+  assert.deepEqual(result, { updated: true });
+  assert.equal(forceReplay, true); assert.equal(pendingReads, 2);
+  assert.deepEqual(client.puts[0].data.growth, { rev: 'full-replay', months: [[202610, ['fresh']]] });
+});
+
+test('pending 읽기 실패·손상·404는 표시 없음으로 확정하지 않고 일반 growth 갱신을 보존한다', async () => {
+  for (const mode of ['missing', 'read-failure', 'corrupt']) {
+    const data = { ...baseData(), growth: { rev: 'old' } }, client = makeClient(data);
+    const read = client.read.bind(client);
+    client.read = async key => {
+      if (key !== `pending/${id}.json`) return read(key);
+      if (mode === 'missing') return null;
+      if (mode === 'read-failure') throw new Error('temporary pending read failure');
+      return { body: '{bad', etag: '"p"' };
+    };
+    let forceReplay;
+    const result = await updateSinglePersona(id, { client, calculate: async () => ({ persona: { updated: mode } }),
+      growthUpdate: async (_data, args) => { forceReplay = args.forceReplay; return { rev: 'normal' }; } });
+    assert.deepEqual(result, { updated: true });
+    assert.equal(forceReplay, false);
+    assert.equal(client.puts[0].data.growth.rev, 'normal');
+    assert.equal(client.puts.some(item => item.key === `pending/${id}.json`), false);
+  }
+});
+
+test('growth replay·user 저장·pending 조건부 PUT 실패 또는 새 generation 경쟁은 표시를 유지한다', async () => {
+  for (const failure of ['growth', 'user-put', 'pending-put', 'generation-changed']) {
+    const data = baseData(), client = makeClient(data);
+    let pendingReads = 0;
+    client.read = async key => {
+      if (key === `pending/${id}.json`) {
+        pendingReads++;
+        const generation = failure === 'generation-changed' && pendingReads > 1 ? '14' : '13';
+        return { body: JSON.stringify({ generation: '2', growthReplayGeneration: generation }), etag: `"p${pendingReads}"` };
+      }
+      if (key === `user/${id}.json`) return { body: JSON.stringify(data), etag: '"u"' };
+      if (key === `hist/${id}.json`) return { body: JSON.stringify([h34]), etag: '"h"' };
+      return null;
+    };
+    const basePut = client.put.bind(client);
+    client.put = async (key, body, etag) => {
+      if (key === `user/${id}.json` && failure === 'user-put') throw new Error('conditional user PUT failed');
+      if (key === `pending/${id}.json` && failure === 'pending-put') throw new Error('conditional pending PUT failed');
+      return basePut(key, body, etag);
+    };
+    await assert.rejects(updateSinglePersona(id, { client, calculate: async () => ({ persona: { attempted: true } }),
+      growthUpdate: async () => { if (failure === 'growth') throw new Error('replay failed'); return { rev: 'replayed' }; } }),
+    failure === 'growth' ? /replay failed/ : failure === 'user-put' ? /conditional user PUT failed/
+      : failure === 'pending-put' ? /conditional pending PUT failed/ : /generation changed/);
+    assert.equal(client.puts.some(item => item.key === `pending/${id}.json`), false);
+  }
+});
+
+test('history batch는 표시 있는 유저의 실패를 수집하고 뒤 유저 계산도 계속한다', async () => {
+  const oldCode = process.exitCode;
+  const first = id, second = '87654321';
+  const reads = [], puts = [];
+  const client = {
+    async read(key) {
+      reads.push(key);
+      const userId = key.split('/')[1]?.split('.')[0];
+      if (key.startsWith('user/')) return { body: JSON.stringify({ ...baseData(), user: { ...baseData().user, iidx_id: userId } }), etag: `"u-${userId}"` };
+      if (key.startsWith('hist/')) return { body: JSON.stringify([h34, late33]), etag: `"h-${userId}"` };
+      if (key.startsWith('pending/')) return { body: JSON.stringify({ growthReplayGeneration: userId === first ? '21' : '22' }), etag: `"p-${userId}"` };
+      return null;
+    },
+    async put(key, body, etag) { puts.push({ key, body: JSON.parse(body), etag }); },
+  };
+  const reached = [];
+  try {
+    const results = await runHistoryBatch({ ids: [first, second], client, R: officialResources(), songs: [song],
+      engine: historyEngine({}), arrangeFor: async () => [], concurrency: 1,
+      growthUpdateFor: async (userId, _data, args) => {
+        reached.push(userId); assert.equal(args.forceReplay, true);
+        if (userId === first) throw new Error('first replay failure');
+        return { rev: 'full' };
+      } });
+    assert.equal(results[0].error.message, 'first replay failure');
+    assert.equal(results[1].updated, true);
+    assert.deepEqual(reached, [first, second]);
+    assert.equal(puts.some(item => item.key === `pending/${first}.json`), false);
+    assert.equal(puts.some(item => item.key === `pending/${second}.json`), true);
+  } finally { process.exitCode = oldCode; }
+});
+
+test('표시 없는 history batch는 유저당 pending 한 번만 읽고 growth 계산을 추가하지 않는다', async () => {
+  const client = makeClient(baseData());
+  let growthCalls = 0;
+  const results = await runHistoryBatch({ ids: [id], client, R: officialResources(), songs: [song],
+    engine: historyEngine({}), arrangeFor: async () => [], concurrency: 1,
+    growthUpdateFor: async () => { growthCalls++; return { rev: 'unexpected' }; } });
+  assert.equal(results[0].updated, true);
+  assert.equal(client.reads.filter(key => key === `pending/${id}.json`).length, 1);
+  assert.equal(growthCalls, 0);
+});
+
 test('GUARD ON 배치 경로도 공유 S3 CAS 함수를 사용한다', async () => {
   const old = process.env.FAST_DUMP_LIGHT_GUARD; process.env.FAST_DUMP_LIGHT_GUARD = '1';
   try {

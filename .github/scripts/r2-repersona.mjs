@@ -127,8 +127,40 @@ const officialSnapshot = (data) => JSON.stringify([
   [Object.hasOwn(data, 'osPattern'), data.osPattern],
 ]);
 
-export async function updateSinglePersona(id, { client, calculate, official = false, spOnly = false, dry = false, s3, growthUpdate = null } = {}) {
+const validGrowthReplayGeneration = value => typeof value === 'string' && /^[1-9]\d*$/.test(value);
+
+async function readGrowthReplay(client, id) {
+  try {
+    const source = await client.read(`pending/${id}.json`);
+    if (!source) return null;
+    const marker = JSON.parse(source.body);
+    if (!marker || typeof marker !== 'object' || Array.isArray(marker)) throw new Error('pending JSON 형식 오류');
+    if (marker.growthReplayGeneration === undefined) return null;
+    if (!validGrowthReplayGeneration(marker.growthReplayGeneration)) throw new Error('growthReplayGeneration 형식 오류');
+    return marker.growthReplayGeneration;
+  } catch (error) {
+    console.warn(`::warning::growth replay 표시 조회 실패 ${id}: ${error?.message || error}`);
+    return null;
+  }
+}
+
+async function clearGrowthReplay(client, id, generation) {
+  const key = `pending/${id}.json`;
+  const source = await client.read(key);
+  if (!source) throw new Error(`growth replay pending missing: ${id}`);
+  let marker;
+  try { marker = JSON.parse(source.body); } catch { throw new Error(`growth replay pending invalid: ${id}`); }
+  if (!marker || typeof marker !== 'object' || Array.isArray(marker)) throw new Error(`growth replay pending invalid: ${id}`);
+  if (marker.growthReplayGeneration !== generation) throw new Error(`growth replay generation changed: ${id}`);
+  const next = { ...marker };
+  delete next.growthReplayGeneration;
+  await client.put(key, JSON.stringify(next), source.etag);
+}
+
+export async function updateSinglePersona(id, { client, calculate, official = false, spOnly = false, dry = false, s3, growthUpdate = null, growthReplayOnly = false } = {}) {
   if (!validId(id)) throw new Error('Invalid single-user id');
+  const growthReplayGeneration = !spOnly && (growthUpdate || growthReplayOnly) ? await readGrowthReplay(client, id) : null;
+  const growthActive = Boolean(growthUpdate && !spOnly && (!growthReplayOnly || growthReplayGeneration !== null));
   const key = `user/${id}.json`;
   for (let attempt = 0; attempt < 2; attempt++) {
     const source = await client.read(key);
@@ -161,7 +193,8 @@ export async function updateSinglePersona(id, { client, calculate, official = fa
       for (const field of OFFICIAL_USER_FIELDS) if (Object.hasOwn(fields.userFields || {}, field)) data.user[field] = fields.userFields[field];
       if (fields.osPattern !== undefined) data.osPattern = fields.osPattern;
     }
-    if (growthUpdate && !spOnly) {
+    let growthSucceeded = false;
+    if (growthActive) {
       try {
         const growthSource = official ? histSource : await client.read(`hist/${id}.json`);
         if (!growthSource) throw new Error('hist 자료 없음');
@@ -171,24 +204,36 @@ export async function updateSinglePersona(id, { client, calculate, official = fa
         const revision = createHash('sha256').update(growthSource.bytes || Buffer.from(growthSource.body, 'utf8')).digest('hex');
         const userRevision = data.histRevision ?? null;
         if (userRevision != null && userRevision !== revision) throw new Error('histRevision 불일치');
-        const growth = await growthUpdate(data, { histRows: growthRows, revision, officialFields: official ? fields?.userFields : null });
+        const growth = await growthUpdate(data, { histRows: growthRows, revision, officialFields: official ? fields?.userFields : null,
+          forceReplay: growthReplayGeneration !== null });
         if (growth) data.growth = growth;
-      } catch (error) { console.warn(`::warning::growth 갱신 생략 ${id}: ${error.message}`); }
+        else if (growthReplayGeneration !== null) throw new Error('전체 growth replay 결과 없음');
+        growthSucceeded = Boolean(growth);
+      } catch (error) {
+        if (growthReplayGeneration !== null) throw error;
+        console.warn(`::warning::growth 갱신 생략 ${id}: ${error.message}`);
+      }
     }
     const after = spOnly ? JSON.stringify([Object.hasOwn(data, 'spPersona'), data.spPersona])
       : official ? JSON.stringify([officialSnapshot(data), data.growth ?? null]) : JSON.stringify([data.persona, data.spPersona, [Object.hasOwn(data, 'spReachNps'), data.spReachNps], data.growth ?? null]);
-    if (after === before) return dry ? { dry: true, changed: false } : { unchanged: true };
+    if (after === before && growthReplayGeneration === null) return dry ? { dry: true, changed: false } : { unchanged: true };
     if (dry) return { dry: true, changed: true };
     try {
-      if (!await guardedSlowUserPut({ client, key, source, local: data, s3, expectedSource: growthUpdate ? expected : null, growthActive: Boolean(growthUpdate) })) {
-        if (growthUpdate && guardEnabled() && attempt === 0) continue;
+      if (!await guardedSlowUserPut({ client, key, source, local: data, s3, expectedSource: growthActive ? expected : null, growthActive })) {
+        if (growthActive && guardEnabled() && attempt === 0) continue;
+        if (growthReplayGeneration !== null) throw new Error(`growth replay user save not confirmed: ${id}`);
         if (guardEnabled()) return { conflicted: true };
         throw new Error('user PUT rejected');
+      }
+      if (growthReplayGeneration !== null) {
+        if (!growthSucceeded) throw new Error(`growth replay was not confirmed: ${id}`);
+        await clearGrowthReplay(client, id, growthReplayGeneration);
       }
       return { updated: true };
     } catch (error) {
       if (!/HTTP 412\b/.test(error.message)) throw error;
       if (attempt === 1) {
+        if (growthReplayGeneration !== null) throw new Error(`growth replay user save conflicted: ${id}`);
         console.warn(`::warning::persona contention: ${id}; deferred to next dump`);
         return { conflicted: true };
       }
@@ -286,7 +331,7 @@ export function historyPersonaFields(id, data, histRows, songs, arrange, R, engi
   };
 }
 
-export async function runHistoryBatch({ ids, client, R, songs, engine, arrangeFor, dry = false, concurrency = 4, s3 }) {
+export async function runHistoryBatch({ ids, client, R, songs, engine, arrangeFor, dry = false, concurrency = 4, s3, growthUpdateFor }) {
   if (!Number.isSafeInteger(concurrency) || concurrency < 1) throw new Error('concurrency must be a positive integer');
   const normMismatches = populationNormMismatch(R);
   if (normMismatches.length) return ids.map(id => ({ id, error: populationNormError(normMismatches) }));
@@ -299,6 +344,10 @@ export async function runHistoryBatch({ ids, client, R, songs, engine, arrangeFo
       try {
         let firstArrange;
         const result = await updateSinglePersona(id, { client, official: true, dry, s3,
+          growthReplayOnly: true,
+          growthUpdate: (data, args) => growthUpdateFor
+            ? growthUpdateFor(id, data, args)
+            : buildSingleGrowth(data, args, { engine, client, id, official: true, R }),
           calculate: async (data, { histRows }) => {
             const arrange = firstArrange === undefined ? (firstArrange = await arrangeFor(id)) : await arrangeFor(id);
             const loaded = await loadPlaysDocument(id, client);
@@ -314,7 +363,7 @@ export async function runHistoryBatch({ ids, client, R, songs, engine, arrangeFo
   return results;
 }
 
-async function buildSingleGrowth(data, { histRows, revision, officialFields }, context) {
+async function buildSingleGrowth(data, { histRows, revision, officialFields, forceReplay = false }, context) {
   const { engine, client, id, official } = context;
   const { historyInputs } = engine;
   const started = Date.now();
@@ -351,7 +400,7 @@ async function buildSingleGrowth(data, { histRows, revision, officialFields }, c
   let dpStarChanged = false;
   let spStarChanged = false;
   let historyChanged = false;
-  if (!old || old.formula !== GROWTH_FORMULA) {
+  if (forceReplay || !old || old.formula !== GROWTH_FORMULA) {
     if (!official) officialR = await engine.loadPersonaResources({ official: true, handDiff: false });
     const replayed = replayGrowth({ id, histRows, songs, arrange: [], R: officialR, revision, shelf, historyInputsFn: historyInputs, calculateFn: calculateOfficialScores });
     next = replayed.growth; replayedAll = true;

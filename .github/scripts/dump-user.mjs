@@ -417,9 +417,15 @@ export async function fetchUserHistWithScores(id) {
 }
 
 // Release before slow official calculations; final publication reacquires and verifies revision.
-export async function publishGuardedHistory(id, { r2, restRows, allowCreate = false }) {
+export async function publishGuardedHistory(id, { r2, restRows, allowCreate = false, fetchHist = fetchUserHistWithScores }) {
   const published = await publishHistWithLease({ r2, id, restRows, enabled: true, allowCreate,
     prepare: async ({ previousHistRows, restRows }) => {
+      const current = await fetchHist(id);
+      const fingerprint = (rows) => createHash('sha256').update(JSON.stringify([...rows]
+        .sort((a, b) => Number(a.score_id) - Number(b.score_id))
+        .map(row => ['score_id', 'iidx_id', ...HIST_COLS].map(key => row[key] === undefined ? null : row[key])))).digest('hex');
+      if (!current || !Array.isArray(current.restRows)
+        || fingerprint(current.restRows) !== fingerprint(restRows)) throw new Error('score buffer changed before hist publication');
       const [aliasesSource, songsSource] = await Promise.all([r2.read('meta/song-aliases.json'), r2.read('songs.json')]);
       if (!aliasesSource || !songsSource) throw new Error('missing hist references');
       const aliasesBytes = Buffer.from(aliasesSource.bytes ?? aliasesSource.body, 'utf8');

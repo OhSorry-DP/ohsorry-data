@@ -226,7 +226,8 @@ test('hist guard publishes one best object from verified chart-by-version histor
   const run = async (failBest) => {
     const store = histStore();
     if (failBest) store.beforePut = (key) => { if (key === `best/${iidxId}.json`) throw new Error('best unavailable'); };
-    const result = await publishGuardedHistory(iidxId, { r2: store, restRows: fixtureRest });
+    const result = await publishGuardedHistory(iidxId, { r2: store, restRows: fixtureRest,
+      fetchHist: async () => ({ restRows: structuredClone(fixtureRest) }) });
     return { result, store, candidate: store.objects.get(`meta/scores-delete-${iidxId}.json`) };
   };
   const warn = console.warn; console.warn = () => {};
@@ -254,6 +255,17 @@ test('hist guard publishes one best object from verified chart-by-version histor
       if (old[key] === undefined) delete process.env[name]; else process.env[name] = old[key];
     }
   }
+});
+
+test('hist guard stops before publication when the entire score buffer changed after its first read', async () => {
+  const { publishGuardedHistory } = await guardedModule();
+  const store = histStore();
+  const changed = structuredClone(fixtureRest);
+  changed[0] = { ...changed[0], ex_score: changed[0].ex_score + 1 };
+  await assert.rejects(publishGuardedHistory(iidxId, { r2: store, restRows: fixtureRest,
+    fetchHist: async () => ({ restRows: changed }) }), /hist-validation-failed/);
+  assert.equal(store.calls.some(([op, key]) => op === 'put' && key.startsWith('hist/')), false);
+  assert.equal(store.calls.some(([op, key]) => op === 'put' && key.includes('scores-delete')), false);
 });
 
 test('PREPARE publishes best after verified hist and best failure preserves result and candidate', async () => {
@@ -327,7 +339,8 @@ test('same published history retries best on the next PREPARE run', async () => 
 test('hist guard busy lease, exhausted 412, uncertain PUT and readback mismatch never publish candidate or completion', async () => {
   const { publishGuardedHistory } = await guardedModule();
   const noCandidate = histStore();
-  await publishGuardedHistory(iidxId, { r2: noCandidate, restRows: fixtureRest });
+  await publishGuardedHistory(iidxId, { r2: noCandidate, restRows: fixtureRest,
+    fetchHist: async () => ({ restRows: structuredClone(fixtureRest) }) });
   assert.equal(noCandidate.calls.some(([op, key]) => op === 'put' && key.includes('scores-delete')), false);
   for (const failure of ['busy', '412', 'uncertain', 'readback']) {
     const store = histStore(); let histWritten = false;
@@ -339,7 +352,8 @@ test('hist guard busy lease, exhausted 412, uncertain PUT and readback mismatch 
       if (failure === 'uncertain') throw new Error('response lost');
     };
     store.afterRead = (key, result) => { if (failure === 'readback' && histWritten && key.startsWith('hist/')) result.body = '[]'; };
-    await assert.rejects(publishGuardedHistory(iidxId, { r2: store, restRows: fixtureRest }));
+    await assert.rejects(publishGuardedHistory(iidxId, { r2: store, restRows: fixtureRest,
+      fetchHist: async () => ({ restRows: structuredClone(fixtureRest) }) }));
     const puts = store.calls.filter(([op]) => op === 'put');
     assert.equal(puts.filter(([, key]) => key.includes('scores-delete') || key.startsWith('user/') || key.startsWith('pending/')).length, 0);
     assert.equal(puts.filter(([, key]) => key.startsWith('hist/')).length, failure === 'busy' ? 0 : failure === '412' ? 3 : 1);
