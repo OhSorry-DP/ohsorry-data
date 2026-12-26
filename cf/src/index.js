@@ -111,10 +111,16 @@ function etagMemo(etag) {
 async function refreshEtagMemo(env, cache, etagReq, key) {
   try {
     const h = await env.DATA.head(key);
-    if (!h) { await cache.delete(etagReq); return; }
+    if (!h) { await cache.delete(etagReq); return null; }
     await cache.put(etagReq, etagMemo(h.httpEtag));
-  } catch (_) {}
+    return h.httpEtag;
+  } catch (_) { return undefined; }   // 확인 실패 — 호출부는 들고 있던 ETag 를 유지한다
 }
+// 유저 기록 파일은 메모가 이보다 묵었으면 새 ETag 를 먼저 확인한다. 안 그러면 갱신 뒤 처음 여는 사람이 최대 하루 지난 기록을 본다(2026-12-26 곡 상세 그래프에서 이력 누락 확인).
+// 확인이 늦으면 기다리지 않고 옛 ETag 로 답한다 — 웹의 요청 제한 시간(2.5초)보다 짧아야 한다.
+const USER_MEMO_MAX = 600;
+const USER_MEMO_WAIT_MS = 1500;
+const isUserFile = (key) => USER_RE.test(key) || HIST_RE.test(key) || BEST_RE.test(key) || USLICE_RE.test(key);
 
 function corsHeaders() {
   return {
@@ -272,8 +278,14 @@ export default {
         }
         if (entry && entry.etag) {
           etag = entry.etag;
-          if (Date.now() - (Number(entry.t) || 0) > ETAG_MEMO_TTL * 1000) {   // t 가 없거나 깨졌으면 stale 로 본다
-            ctx.waitUntil(refreshEtagMemo(env, cache, etagReq, key));
+          const memoAge = Date.now() - (Number(entry.t) || 0);
+          if (memoAge > ETAG_MEMO_TTL * 1000) {   // t 가 없거나 깨졌으면 stale 로 본다
+            const refresh = refreshEtagMemo(env, cache, etagReq, key);
+            ctx.waitUntil(refresh);
+            if (memoAge > USER_MEMO_MAX * 1000 && isUserFile(key)) {
+              const latest = await Promise.race([refresh, new Promise((resolve) => setTimeout(resolve, USER_MEMO_WAIT_MS))]);
+              if (latest !== undefined) etag = latest;
+            }
           }
         }
       }
