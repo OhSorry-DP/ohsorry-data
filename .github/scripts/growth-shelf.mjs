@@ -1366,6 +1366,10 @@ function isIidxApp(runtime = {}) {
   const { origin, invoke, contract } = iidxRuntime(runtime);
   return origin === IIDX_CONTRACT_ORIGIN && typeof invoke === "function" && contract !== null && typeof contract === "object" && !Array.isArray(contract);
 }
+function isLanRemoteMode(runtime = {}) {
+  const origin = runtime.origin ?? globalThis.location?.origin;
+  return REMOTE_MODE2 && origin !== IIDX_CONTRACT_ORIGIN;
+}
 function getIidxFeatureCompatibility(feature, runtime = {}) {
   const { contract } = iidxRuntime(runtime);
   let compatible = true;
@@ -1421,6 +1425,7 @@ var init_config = __esm({
     IIDX_FEATURES = Object.freeze([
       "status",
       "accounts",
+      "account",
       "snapshot",
       "plays",
       "manualUpload",
@@ -1432,6 +1437,7 @@ var init_config = __esm({
     IIDX_COMMAND_FEATURES = Object.freeze({
       iidx_status: "status",
       iidx_accounts: "accounts",
+      iidx_account: "account",
       iidx_snapshot: "snapshot",
       iidx_plays: "plays",
       iidx_play_timeline: "plays",
@@ -2685,11 +2691,28 @@ var init_variants = __esm({
   }
 });
 
+// services/router.js
+var init_router = __esm({
+  "services/router.js"() {
+  }
+});
+
+// services/remote-entry.js
+var init_remote_entry = __esm({
+  "services/remote-entry.js"() {
+    init_router();
+    init_config();
+    init_user_profile();
+    init_asset_cache();
+  }
+});
+
 // services/auth.js
 var init_auth = __esm({
   "services/auth.js"() {
     init_config();
     init_user_profile();
+    init_remote_entry();
     init_live_fresh();
   }
 });
@@ -3941,13 +3964,49 @@ function createSelfProfileMemo() {
   };
   return memo;
 }
-function createRemoteProfileRequest(fetchImpl) {
+function createRemoteProfileRequest(fetchImpl, invalidate = () => {
+}, onLiveChanged = () => {
+}) {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), REMOTE_TIMEOUT_MS);
-  return Promise.resolve().then(() => fetchImpl(REMOTE_PROFILE_URL, { cache: "no-store", signal: controller.signal })).then((response) => {
+  const readProfile = async (attempt = 0) => {
+    const access = lanAccess;
+    if (!access?.token) {
+      if (!isLanRemoteMode()) return fetchImpl(REMOTE_PROFILE_URL, { cache: "no-store", signal: controller.signal });
+      return { blocked: true };
+    }
+    const response = await fetchImpl(REMOTE_PROFILE_URL, {
+      cache: "no-store",
+      signal: controller.signal,
+      headers: { "X-IIDX-LAN-Access": access.token }
+    });
+    if (response?.status === 401) {
+      lanAccess = null;
+      if (attempt === 0 && refreshLanAccess) {
+        try {
+          await refreshLanAccess();
+        } catch {
+          invalidate();
+          return { blocked: true };
+        }
+        return readProfile(1);
+      }
+      invalidate();
+      return { blocked: true };
+    }
+    if (response?.status === 409) {
+      lanAccess = null;
+      invalidate();
+      onLiveChanged();
+      return { blocked: true };
+    }
+    return response;
+  };
+  return Promise.resolve().then(() => readProfile()).then((response) => {
+    if (response?.blocked) return { status: "unregistered" };
     if (!response || response.ok === false) {
       if (response?.status === 404) return { status: "notfound" };
-      throw new Error(`HTTP \uC751\uB2F5 \uC2E4\uD328${response?.status === void 0 ? "" : ` (${response.status})`}`);
+      throw Object.assign(new Error(`HTTP \uC751\uB2F5 \uC2E4\uD328${response?.status === void 0 ? "" : ` (${response.status})`}`), { status: response?.status });
     }
     return response.json().then((profile) => {
       if (!profile || typeof profile !== "object" || !profile.user || typeof profile.user !== "object") {
@@ -4017,7 +4076,9 @@ function createUserProfileLoader(fetchImpl = globalThis.fetch, {
   setTimeoutImpl = setTimeout,
   clearTimeoutImpl = clearTimeout,
   store,
-  loadDesktopStarResources
+  loadDesktopStarResources,
+  onRemoteLiveChanged = () => {
+  }
 } = {}) {
   const desktopStarResourceCache = /* @__PURE__ */ new Map();
   const loadStars = loadDesktopStarResources ?? ((options) => createDesktopStarResources(
@@ -4045,6 +4106,14 @@ function createUserProfileLoader(fetchImpl = globalThis.fetch, {
   let explicitInitialStarted = false;
   let explicitInitialPending = false;
   const remoteRevisions = /* @__PURE__ */ new Map();
+  const clearRemoteIdentity = () => {
+    remoteSelfId = null;
+    remoteProfile = null;
+    try {
+      globalThis.localStorage?.removeItem(remoteMemoryKey);
+    } catch {
+    }
+  };
   const overlays = /* @__PURE__ */ new Map();
   const retries = /* @__PURE__ */ new Map();
   const subscribers = /* @__PURE__ */ new Set();
@@ -4278,7 +4347,7 @@ function createUserProfileLoader(fetchImpl = globalThis.fetch, {
   }
   async function loadRemote() {
     if (!remote || disposed) return { status: "off" };
-    if (!remoteInFlight) remoteInFlight = createRemoteProfileRequest(fetchImpl).then((result) => {
+    if (!remoteInFlight) remoteInFlight = createRemoteProfileRequest(fetchImpl, clearRemoteIdentity, onRemoteLiveChanged).then((result) => {
       result = result.status === "ok" ? receiveRemote(result) : result;
       return result;
     }).finally(() => {
@@ -4680,7 +4749,7 @@ function createUserProfileLoader(fetchImpl = globalThis.fetch, {
     resetAssetState
   };
 }
-var IIDX_SLOTS, IIDX_LAMPS, IIDX_DIFFS, IIDX_DAN_NAMES, INF_USER_FIELDS, remoteMemoryKey, defaultLoader2;
+var IIDX_SLOTS, IIDX_LAMPS, IIDX_DIFFS, IIDX_DAN_NAMES, INF_USER_FIELDS, remoteMemoryKey, lanAccess, refreshLanAccess, remoteLiveChanged, defaultLoader2;
 var init_user_profile = __esm({
   "services/user-profile.js"() {
     init_config();
@@ -4710,7 +4779,10 @@ var init_user_profile = __esm({
     IIDX_DAN_NAMES = Object.freeze(["\u4E03\u7D1A", "\u516D\u7D1A", "\u4E94\u7D1A", "\u56DB\u7D1A", "\u4E09\u7D1A", "\u4E8C\u7D1A", "\u4E00\u7D1A", "\u521D\u6BB5", "\u4E8C\u6BB5", "\u4E09\u6BB5", "\u56DB\u6BB5", "\u4E94\u6BB5", "\u516D\u6BB5", "\u4E03\u6BB5", "\u516B\u6BB5", "\u4E5D\u6BB5", "\u5341\u6BB5", "\u4E2D\u4F1D", "\u7686\u4F1D"]);
     INF_USER_FIELDS = ["dj_name", "star", "native_star", "ereter_star", "r_star", "sp_cpi", "sp_star", "sp_rank", "dp_rank"];
     remoteMemoryKey = "ohSorry.remoteSelf";
-    defaultLoader2 = createUserProfileLoader(globalThis.fetch, { arrange: true });
+    lanAccess = null;
+    refreshLanAccess = null;
+    remoteLiveChanged = null;
+    defaultLoader2 = createUserProfileLoader(globalThis.fetch, { arrange: true, onRemoteLiveChanged: () => remoteLiveChanged?.() });
   }
 });
 
