@@ -382,12 +382,13 @@ export async function prepareOfficialHistory(id, personaRes, opts = {}) {
 }
 
 // scores 전 행 → 배열형. score_id 오름차순으로 페이징(안정 정렬이 없으면 offset 페이징이 행을 흘린다).
+// nullsfirst 는 순서를 바꾸지 않는다(score_id 에 NULL 없음). 빼면 일부 유저에서 DB 가 느린 경로를 골라 시간 초과가 난다.
 export async function fetchUserHist(id) {
   const eid = encodeURIComponent(id);
   const out = []; let off = 0;
   while (true) {
     const rows = await rest(`scores?iidx_id=eq.${eid}&played_version=neq.-10&select=${HIST_COLS.join(',')}`
-      + `&order=score_id.asc&limit=1000&offset=${off}`);
+      + `&order=score_id.asc.nullsfirst&limit=1000&offset=${off}`);
     if (!Array.isArray(rows)) break;
     for (const r of rows) out.push(HIST_COLS.map((k) => (r[k] === undefined ? null : r[k])));
     if (rows.length < 1000) break; off += 1000;
@@ -402,7 +403,7 @@ export async function fetchUserHistWithScores(id) {
   while (true) {
     const pageStarted = performance.now();
     const rows = await rest(`scores?iidx_id=eq.${eid}&played_version=neq.-10&select=score_id,iidx_id,${HIST_COLS.join(',')}`
-      + `&order=score_id.asc&limit=1000&offset=${off}`);
+      + `&order=score_id.asc.nullsfirst&limit=1000&offset=${off}`);
     pages++;
     logTiming('fetchUserHistPage', pageStarted, `rows=${Array.isArray(rows) ? rows.length : 'invalid'} pages=${pages}`);
     if (!Array.isArray(rows)) throw new Error('scores 응답이 배열이 아닙니다');
