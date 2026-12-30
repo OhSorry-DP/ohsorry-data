@@ -63,6 +63,15 @@ function configuredVersions(env) {
         versions.time_axis_version !== 'ta-20261004') throw new Error('invalid_phys_v3_tuple');
     return versions;
   }
+  if (model_version === 'phys-line-v4' || explicitLineTuple.some((v) => typeof v === 'string' && v.endsWith('-v4'))) {
+    const versions = { model_version, line_version: env.PHYS_LINE_VERSION || null,
+      mean_version: env.PHYS_MEAN_VERSION || null, q_version: env.PHYS_Q_VERSION || null,
+      time_axis_version: env.PHYS_TIME_AXIS_VERSION || null };
+    if (versions.model_version !== 'phys-line-v4' || versions.line_version !== 'phys-line-v4' ||
+        versions.mean_version !== 'mean-os-pattern-span-v4' || versions.q_version !== 'q-samehand-2s-v1' ||
+        versions.time_axis_version !== 'ta-20261004') throw new Error('invalid_phys_v4_tuple');
+    return versions;
+  }
   return { model_version,
     ...(model_version === 'phys-line-v2' ? { line_version: 'phys-line-v2', mean_version: 'mean-os-pattern-span-v2' } : {}),
     q_version: env.PHYS_Q_VERSION || null, time_axis_version: env.PHYS_TIME_AXIS_VERSION || null };

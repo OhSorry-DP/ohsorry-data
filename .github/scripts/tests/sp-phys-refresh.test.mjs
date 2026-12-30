@@ -31,7 +31,7 @@ function fixture({ sp = [{ song_id: 1, diff: 1, lamp: 7 }], race = false, spFail
     },
   };
   const inputs = [];
-  const versions = { PHYS_MODEL_VERSION: 'phys-line-v2', PHYS_Q_VERSION: 'q-samehand-2s-v1', PHYS_TIME_AXIS_VERSION: 'ta-20261004', PHYS_ASSETS_MANIFEST_KEY: 'dp-manifest.json', ...SP };
+  const versions = { PHYS_MODEL_VERSION: 'phys-line-v4', PHYS_LINE_VERSION: 'phys-line-v4', PHYS_MEAN_VERSION: 'mean-os-pattern-span-v4', PHYS_Q_VERSION: 'q-samehand-2s-v1', PHYS_TIME_AXIS_VERSION: 'ta-20261004', PHYS_ASSETS_MANIFEST_KEY: 'dp-manifest.json', ...SP };
   const deps = { io, env: versions,
     loadPhysAssets: async () => { if (spFail) throw new Error('SP fixture failure'); return { status: 'ready', model: { content_hash: 'm' }, charts: new Map() }; },
     producePhysUser: async input => {
@@ -51,7 +51,17 @@ test('sp-phys-refresh/1 — both=각단계/key', async () => {
   assert.equal(result.phys_sp.status, 'ready');
   assert.deepEqual(f.calls.filter(x => x[0] === 'PUT').map(x => x[1]), [`phys/user/${ID}.json`, `phys/user-sp/${ID}.json`]);
   assert.deepEqual(f.inputs.map(x => x.playStyle || 'DP'), ['DP', 'SP']);
+  assert.equal(f.inputs[0].versions.model_version, 'phys-line-v4');
+  assert.equal(f.inputs[0].versions.mean_version, 'mean-os-pattern-span-v4');
   assert.equal(f.inputs[1].versions.model_version, 'phys-line-sp-v1');
+});
+
+test('sp-phys-refresh/v4 mismatch=검증오류', async () => {
+  const f = fixture();
+  f.deps.env.PHYS_MEAN_VERSION = 'mean-os-pattern-span-v3';
+  const result = await runRefresh({ id: ID, expectedV: V }, f.deps);
+  assert.equal(result.ok, false);
+  assert.equal(f.inputs.some(x => x.playStyle === 'DP'), false);
 });
 
 test('sp-phys-refresh/2 — unset=SPskip', async () => {

@@ -18,6 +18,10 @@ const V3_MODEL = 'phys-line-v3';
 const V3_MEAN = 'mean-os-pattern-span-v3';
 const V3_Q = 'q-samehand-2s-v1';
 const V3_TIME = 'ta-20261004';
+const V4_MODEL = 'phys-line-v4';
+const V4_MEAN = 'mean-os-pattern-span-v4';
+const V4_Q = 'q-samehand-2s-v1';
+const V4_TIME = 'ta-20261004';
 
 export function parseArgs(args) {
   const options = { limit: 50, dryRun: true, only: null };
@@ -43,11 +47,12 @@ export function parseArgs(args) {
   const modelVersion = values.get('--model-version') || null;
   const v2 = modelVersion === 'phys-line-v2';
   const v3 = modelVersion === V3_MODEL;
+  const v4 = modelVersion === V4_MODEL;
   const sp = modelVersion === SP_MODEL;
   options.versions = { model_version: modelVersion,
-    ...(v2 ? { line_version: modelVersion, mean_version: 'mean-os-pattern-span-v2' } : v3 ? { line_version: V3_MODEL, mean_version: V3_MEAN } : sp ? { line_version: SP_MODEL, mean_version: SP_MEAN } : {}),
-    q_version: sp || v3 ? (sp ? SP_Q : V3_Q) : values.get('--q-version') || null,
-    time_axis_version: sp || v3 ? (sp ? SP_TIME : V3_TIME) : values.get('--time-axis-version') || null };
+    ...(v2 ? { line_version: modelVersion, mean_version: 'mean-os-pattern-span-v2' } : v3 ? { line_version: V3_MODEL, mean_version: V3_MEAN } : v4 ? { line_version: V4_MODEL, mean_version: V4_MEAN } : sp ? { line_version: SP_MODEL, mean_version: SP_MEAN } : {}),
+    q_version: sp || v3 || v4 ? (sp ? SP_Q : v3 ? V3_Q : V4_Q) : values.get('--q-version') || null,
+    time_axis_version: sp || v3 || v4 ? (sp ? SP_TIME : v3 ? V3_TIME : V4_TIME) : values.get('--time-axis-version') || null };
   if (values.has('--only')) options.only = [...new Set(values.get('--only').split(',').filter(Boolean))];
   if (options.only?.some(id => !VALID_ID.test(id))) throw new Error('--only에 유효하지 않은 ID가 있습니다');
   if (values.has('--shard') || values.has('--shards')) {
@@ -107,9 +112,13 @@ const versionsEqual = (a, b) => ['model_version', 'line_version', 'mean_version'
 export async function runBackfill(options, deps = {}) {
   const versions = options.versions;
   const v3Tuple = { model_version: V3_MODEL, line_version: V3_MODEL, mean_version: V3_MEAN, q_version: V3_Q, time_axis_version: V3_TIME };
+  const v4Tuple = { model_version: V4_MODEL, line_version: V4_MODEL, mean_version: V4_MEAN, q_version: V4_Q, time_axis_version: V4_TIME };
   const hasV3Line = versions?.line_version === V3_MODEL || versions?.mean_version === V3_MEAN;
+  const hasV4Line = versions?.line_version === V4_MODEL || versions?.mean_version === V4_MEAN;
   if ((versions?.model_version === V3_MODEL && !versionsEqual(versions, v3Tuple)) ||
       (versions?.model_version !== V3_MODEL && hasV3Line)) throw new Error('phys-line-v3 version tuple mismatch');
+  if ((versions?.model_version === V4_MODEL && !versionsEqual(versions, v4Tuple)) ||
+      (versions?.model_version !== V4_MODEL && hasV4Line)) throw new Error('phys-line-v4 version tuple mismatch');
   const now = deps.now || (() => new Date());
   const wallStart = now().getTime(), cpuStart = process.cpuUsage();
   const readFile = deps.readFile || (file => fs.readFile(file, 'utf8'));

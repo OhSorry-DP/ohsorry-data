@@ -55,3 +55,11 @@ test('sp-phys-backfill/6 dp-cli=기존동일', () => {
   assert.deepEqual(parseArgs(['--users-list','u','--manifest','m','--model-version','phys-line-v2']).versions,
     { model_version: 'phys-line-v2', line_version: 'phys-line-v2', mean_version: 'mean-os-pattern-span-v2', q_version: null, time_axis_version: null });
 });
+
+test('dp-v4/기본 튜플 선택 및 혼합 튜플 거부', async () => {
+  const v4 = { model_version: 'phys-line-v4', line_version: 'phys-line-v4', mean_version: 'mean-os-pattern-span-v4', q_version: 'q-samehand-2s-v1', time_axis_version: 'ta-20261004' };
+  assert.deepEqual(parseArgs(['--users-list','u','--manifest','m','--model-version','phys-line-v4']).versions, v4);
+  const deps = await fixture();
+  await assert.rejects(() => runBackfill(opts({ versions: { ...v4, mean_version: 'mean-os-pattern-span-v3' } }), deps), /version tuple mismatch/);
+  await assert.rejects(() => runBackfill(opts({ versions: { ...V, model_version: 'phys-line-sp-v1', line_version: 'phys-line-v4' } }), deps), /phys-line-v4 version tuple mismatch/);
+});
