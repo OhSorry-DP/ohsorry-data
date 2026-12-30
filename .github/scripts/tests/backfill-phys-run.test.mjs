@@ -6,8 +6,10 @@ import { runBackfill } from '../backfill-phys.mjs';
 
 test('기본 dry-run은 REST 원천과 코어 수를 주입하고 checkpoint를 쓰지 않음', async () => {
   const reads = [];
+  const manifest = '{}';
+  const manifestHash = (await import('node:crypto')).createHash('sha256').update(manifest).digest('hex');
   const result = await run({}, { cores: () => 3, r2: {
-    read: async key => { reads.push(key); return key.includes('checkpoint-') ? null : { body: '{}' }; },
+    read: async key => { reads.push(key); return key.includes('checkpoint-') ? null : { body: manifest }; },
     put: async () => { throw new Error('dry PUT'); },
   }, runBackfill: async (options, deps) => {
     assert.equal(options.dryRun, true); assert.equal(options.limit, 50); assert.equal(options.concurrency, 3);
@@ -15,7 +17,7 @@ test('기본 dry-run은 REST 원천과 코어 수를 주입하고 checkpoint를 
     return { ready: 1 };
   } });
   assert.equal(result.ready, 1);
-  assert.deepEqual(reads, ['phys/manifest/phys-line-v1.json', 'phys/backfill/checkpoint-phys-line-v1-44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a.json', 'users-list.json', 'user/A.json']);
+  assert.deepEqual(reads, [`phys/manifest/phys-line-v4.json`, `phys/backfill/checkpoint-phys-line-v4-${manifestHash}.json`, 'users-list.json', 'user/A.json']);
   let active = 0, peak = 0;
   const parallel = await runBackfill({ usersList: 'users', manifestPath: 'manifest', limit: 50, dryRun: true,
     versions: { model_version: 'm', q_version: 'q', time_axis_version: 't' }, concurrency: 3 }, {
@@ -34,8 +36,8 @@ test('쓰기 회차는 checkpoint를 복원하고 조건부 저장 및 본문 �
   let body = '{"cursor":1}', puts = 0;
   const manifest = '{}';
   const manifestHash = (await import('node:crypto')).createHash('sha256').update(manifest).digest('hex');
-  const r2 = { read: async key => key === 'phys/manifest/phys-line-v1.json' ? { body: manifest } : { body, etag: '"old"' }, put: async (key, value, etag) => {
-    assert.equal(key, `phys/backfill/checkpoint-phys-line-v1-${manifestHash}.json`); assert.equal(etag, '"old"'); body = value; puts++;
+  const r2 = { read: async key => key === 'phys/manifest/phys-line-v4.json' ? { body: manifest } : { body, etag: '"old"' }, put: async (key, value, etag) => {
+    assert.equal(key, `phys/backfill/checkpoint-phys-line-v4-${manifestHash}.json`); assert.equal(etag, '"old"'); body = value; puts++;
   } };
   await run({ DRY_RUN: 'false' }, { r2, cores: () => 2, runBackfill: async options => {
       assert.equal(await fs.readFile(options.resume, 'utf8'), body);
