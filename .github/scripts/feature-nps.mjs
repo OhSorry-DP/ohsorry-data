@@ -7,8 +7,7 @@ const VERSIONS = Object.freeze({
   SP: { model_version: 'phys-line-sp-v1', line_version: 'phys-line-sp-v1', mean_version: 'mean-os-pattern-span-sp-v1', key: 'phys/user-sp/' },
 });
 const DP_TUPLES = Object.freeze({
-  'phys-line-v2': { model_version: 'phys-line-v2', line_version: 'phys-line-v2', mean_version: 'mean-os-pattern-span-v2', q_version: 'q-samehand-2s-v1', time_axis_version: 'ta-20261004' },
-  'phys-line-v3': { model_version: 'phys-line-v3', line_version: 'phys-line-v3', mean_version: 'mean-os-pattern-span-v3', q_version: 'q-samehand-2s-v1', time_axis_version: 'ta-20261004' },
+  'phys-line-v4': { model_version: 'phys-line-v4', line_version: 'phys-line-v4', mean_version: 'mean-os-pattern-span-v4', q_version: 'q-samehand-2s-v1', time_axis_version: 'ta-20261004' },
 });
 
 const empty = () => Object.fromEntries(NPS_FEATS.map(feat => [feat, null]));
@@ -24,9 +23,7 @@ export function projectFeatureNps(record, id, mode) {
       record.absolute.status !== 'ready' || record.absolute.stale === true ||
       record.absolute.model_version !== versions.model_version || record.absolute.line_version !== versions.line_version ||
       record.absolute.mean_version !== versions.mean_version ||
-      (style === 'DP' && ['q_version', 'time_axis_version'].some(field =>
-        (record.absolute.model_version === 'phys-line-v3' && record.absolute[field] !== versions[field]) ||
-        (record.absolute[field] != null && record.absolute[field] !== versions[field]))) ||
+      (style === 'DP' && ['q_version', 'time_axis_version'].some(field => record.absolute[field] !== versions[field])) ||
       !record.absolute.axes || typeof record.absolute.axes !== 'object') return null;
 
   const out = empty();

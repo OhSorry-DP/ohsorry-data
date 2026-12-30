@@ -6,8 +6,9 @@ const axes = (unit = 'notes/s/hand') => Object.fromEntries(NPS_FEATS.map((feat, 
 function record(id = 'U', style = 'DP', changes = {}) {
   const sp = style === 'SP';
   return { schema_version: 'coach-skill-evidence/1', iidx_id: id, play_style: style,
-    absolute: { status: 'ready', stale: false, model_version: sp ? 'phys-line-sp-v1' : 'phys-line-v2',
-      line_version: sp ? 'phys-line-sp-v1' : 'phys-line-v2', mean_version: sp ? 'mean-os-pattern-span-sp-v1' : 'mean-os-pattern-span-v2',
+    absolute: { status: 'ready', stale: false, model_version: sp ? 'phys-line-sp-v1' : 'phys-line-v4',
+      line_version: sp ? 'phys-line-sp-v1' : 'phys-line-v4', mean_version: sp ? 'mean-os-pattern-span-sp-v1' : 'mean-os-pattern-span-v4',
+      ...(!sp ? { q_version: 'q-samehand-2s-v1', time_axis_version: 'ta-20261004' } : {}),
       axes: axes(sp ? 'notes/s/side' : 'notes/s/hand'), ...changes } };
 }
 
@@ -40,6 +41,14 @@ test('rejects mismatched IDs, versions, and stale evidence', () => {
   const stale = record(); stale.absolute.stale = true;
   assert.equal(projectFeatureNps(wrongVersion, 'U', 'DP'), null);
   assert.equal(projectFeatureNps(stale, 'U', 'DP'), null);
+  for (const field of ['model_version', 'line_version', 'mean_version', 'q_version', 'time_axis_version']) {
+    const missing = record(); delete missing.absolute[field];
+    const mismatch = record(); mismatch.absolute[field] = 'wrong';
+    assert.equal(projectFeatureNps(missing, 'U', 'DP'), null);
+    assert.equal(projectFeatureNps(mismatch, 'U', 'DP'), null);
+  }
+  const old = record(); old.absolute.model_version = 'phys-line-v3';
+  assert.equal(projectFeatureNps(old, 'U', 'DP'), null);
 });
 
 test('404 null is preserved and DP/SP reads are sequential', async () => {

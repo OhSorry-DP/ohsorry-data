@@ -1164,25 +1164,36 @@ export function personaFor(allCharts, R, userRow = null, plays = [], analysisOpt
     { key: 'SPIRAL_DN_L', label: '왼손 안→밖 나선계단', of: (sc) => sc.SPIRAL_DN_L },
     { key: 'SPIRAL_DN_R', label: '오른손 밖→안 나선계단', of: (sc) => sc.SPIRAL_DN_R },
     { key: 'SPIRAL_UP_R', label: '오른손 안→밖 나선계단', of: (sc) => sc.SPIRAL_UP_R },
+    { key: 'MIX_STAIR', label: '섞인 계단', of: (sc) => Math.max(sc.MIX_STAIR_L || 0, sc.MIX_STAIR_R || 0), minCharts: 30 },
+    { key: 'MIX_TRILL', label: '섞인 트릴', of: (sc) => Math.max(sc.MIX_TRILL_L || 0, sc.MIX_TRILL_R || 0), minCharts: 30 },
+    { key: 'POLY', label: '폴리리듬', of: (sc) => sc.POLY, minCharts: 100 },
   ];
   let layoutProfile = null;
   if (overallResid != null) {
     layoutProfile = [];
     for (const def of LAYOUT_DEFS) {
       let sumRW = 0, sumW = 0, n = 0;
+      const chartIds = new Set();
+      const isNewAxis = def.minCharts !== undefined;
       for (const e of analysisEntries) {
         if (!e || typeof e.residual !== 'number' || !e.chartId) continue;
         const [sid, cn] = e.chartId.split('|');
         let sc = R.featScores[sid] && R.featScores[sid][cn];
         if (sc && e.arrange) sc = R.weaknessLib.arrangeFeatureScores(sc, e.arrange);   // §27 — calcWeakness와 같은 배치 변환
         const raw = sc ? def.of(sc) : 0;
+        if (isNewAxis && (typeof raw !== 'number' || !Number.isFinite(raw) || raw < 40)) continue;
         const v = typeof raw === 'number' ? raw : 0;
         if (v < 40) continue;   // 해당 축이 유의미한 곡만(quantile 40+)
         const w = v / 100;
         const entryWeight = analysisWeights.get(e);
-        sumRW += e.residual * w * entryWeight; sumW += w * entryWeight; n += entryWeight;
+        sumRW += e.residual * w * entryWeight; sumW += w * entryWeight;
+        if (isNewAxis) chartIds.add(e.chartId);
+        else n += entryWeight;
       }
-      if (sumW <= 0 || n < 10) continue;
+      if (isNewAxis) {
+        n = chartIds.size;
+        if (sumW <= 0 || n < def.minCharts) continue;
+      } else if (sumW <= 0 || n < 10) continue;
       layoutProfile.push({ key: def.key, label: def.label, mean: sumRW / sumW - overallResid, n });
     }
     if (!layoutProfile.length) layoutProfile = null;
