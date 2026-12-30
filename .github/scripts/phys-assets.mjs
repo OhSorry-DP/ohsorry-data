@@ -9,6 +9,9 @@ const LINE_V2_UNITS = Object.freeze(Object.fromEntries(LINE_V2_AXES.map(axis => 
 const LINE_V3_VERSIONS = { model_version: 'phys-line-v3', line_version: 'phys-line-v3', mean_version: 'mean-os-pattern-span-v3', q_version: 'q-samehand-2s-v1', time_axis_version: 'ta-20261004' };
 const LINE_V3_AXES = [...LINE_V2_AXES, 'HSTAIR_ONEHAND_L', 'HSTAIR_ONEHAND_R'];
 const LINE_V3_UNITS = Object.freeze({ ...LINE_V2_UNITS, HSTAIR_ONEHAND_L: 'notes/s/hand', HSTAIR_ONEHAND_R: 'notes/s/hand' });
+const LINE_V4_VERSIONS = { model_version: 'phys-line-v4', line_version: 'phys-line-v4', mean_version: 'mean-os-pattern-span-v4', q_version: 'q-samehand-2s-v1', time_axis_version: 'ta-20261004' };
+const LINE_V4_AXES = LINE_V3_AXES;
+const LINE_V4_UNITS = LINE_V3_UNITS;
 const LINE_SP_VERSIONS = { model_version: 'phys-line-sp-v1', line_version: 'phys-line-sp-v1', mean_version: 'mean-os-pattern-span-sp-v1' };
 const LINE_SP_AXES = ['NOTES', 'CHORD', 'PEAK', 'CHARGE', 'SCRATCH', 'PHRASE', 'JACK', 'TRILL', 'RAND', 'STAIR_UP', 'STAIR_DN', 'K1', 'K2', 'K3', 'K4', 'K5', 'K6', 'K7', 'DOUBLE_STAIR'];
 const LINE_SP_UNITS = Object.freeze(Object.fromEntries(LINE_SP_AXES.map(axis => [axis, 'notes/s/side'])));
@@ -71,15 +74,16 @@ function validateLineModel(model, label, modelVersion) {
   // 게시된 모델은 실력선 설정 자체이며 기존 중첩 설정도 읽을 수 있다.
   const config = model.schema_version === 'phys-line-config/1' ? model : model.line_config;
   if (!config || config.schema_version !== 'phys-line-config/1') throw new Error(`${label}: line config mismatch`);
-  if (modelVersion !== 'phys-line-v1' && modelVersion !== 'phys-line-v2' && modelVersion !== 'phys-line-v3' && modelVersion !== 'phys-line-sp-v1') throw new Error(`${label}: unknown model version`);
+  if (modelVersion !== 'phys-line-v1' && modelVersion !== 'phys-line-v2' && modelVersion !== 'phys-line-v3' && modelVersion !== 'phys-line-v4' && modelVersion !== 'phys-line-sp-v1') throw new Error(`${label}: unknown model version`);
   const v2 = modelVersion === 'phys-line-v2';
   const v3 = modelVersion === 'phys-line-v3';
+  const v4 = modelVersion === 'phys-line-v4';
   const sp = modelVersion === 'phys-line-sp-v1';
-  const expectedVersions = sp ? LINE_SP_VERSIONS : v3 ? LINE_V3_VERSIONS : v2 ? LINE_V2_VERSIONS : LINE_VERSIONS;
-  const axes = sp ? LINE_SP_AXES : v3 ? LINE_V3_AXES : v2 ? LINE_V2_AXES : LINE_AXES;
+  const expectedVersions = sp ? LINE_SP_VERSIONS : v4 ? LINE_V4_VERSIONS : v3 ? LINE_V3_VERSIONS : v2 ? LINE_V2_VERSIONS : LINE_VERSIONS;
+  const axes = sp ? LINE_SP_AXES : v4 ? LINE_V4_AXES : v3 ? LINE_V3_AXES : v2 ? LINE_V2_AXES : LINE_AXES;
   for (const [field, expected] of Object.entries(expectedVersions)) if (config[field] !== expected) throw new Error(`${label}: ${field} mismatch`);
   if (!Array.isArray(config.axes) || !sameValue(config.axes, axes)) throw new Error(`${label}: immutable line config mismatch`);
-  if (((v2 || v3) && !sameValue(config.units, v3 ? LINE_V3_UNITS : LINE_V2_UNITS)) || (sp && !sameValue(config.units, LINE_SP_UNITS))) throw new Error(`${label}: immutable line units mismatch`);
+  if (((v2 || v3 || v4) && !sameValue(config.units, v4 || v3 ? LINE_V3_UNITS : LINE_V2_UNITS)) || (sp && !sameValue(config.units, LINE_SP_UNITS))) throw new Error(`${label}: immutable line units mismatch`);
   for (const field of ['q_version', 'time_axis_version']) if (config[field] !== model[field]) throw new Error(`${label}: ${field} mismatch`);
   if (sp && (config.q_version !== 'q-samehand-2s-v1' || config.time_axis_version !== 'ta-20261004')) throw new Error(`${label}: SP config tuple mismatch`);
   if (typeof config.content_hash !== 'string' || !/^[a-f0-9]{64}$/.test(config.content_hash) || contentHash(config) !== config.content_hash) throw new Error(`${label}: line config content_hash mismatch`);
@@ -87,7 +91,7 @@ function validateLineModel(model, label, modelVersion) {
   if (!model.mean || typeof model.mean !== 'object') throw new Error(`${label}: mean assets missing`);
   for (const axis of axes) {
     const mean = model.mean[axis];
-    if (v2 || v3 || sp) {
+    if (v2 || v3 || v4 || sp) {
       if (!mean || !Number.isFinite(mean.meanNps) || mean.meanNps < 0 || Object.keys(mean).some(field => !['meanNps'].includes(field))) throw new Error(`${label}: invalid mean ${axis}`);
     } else if (!mean || !['meanNps', 'meanDuration'].every(field => mean[field] === null || (typeof mean[field] === 'number' && Number.isFinite(mean[field]) && mean[field] >= 0))) throw new Error(`${label}: invalid mean ${axis}`);
   }
@@ -211,13 +215,14 @@ export async function loadPhysAssets({ versions, manifest, getText } = {}) {
     }
     const v2 = modelVersion === 'phys-line-v2';
     const v3 = modelVersion === 'phys-line-v3';
+    const v4 = modelVersion === 'phys-line-v4';
     const sp = modelVersion === 'phys-line-sp-v1';
-    const axes = sp ? LINE_SP_AXES : v3 ? LINE_V3_AXES : v2 ? LINE_V2_AXES : LINE_AXES;
+    const axes = sp ? LINE_SP_AXES : v4 ? LINE_V4_AXES : v3 ? LINE_V3_AXES : v2 ? LINE_V2_AXES : LINE_AXES;
     if (sp && chart.arrange !== 'OFF') throw new Error(`chart SP arrange invalid: ${chartKey}`);   // SP 는 정배 자산과 기록을 비교한다는 가정
     if (!chart.features || Object.keys(chart.features).length !== axes.length || axes.some(axis => {
       const feature = chart.features[axis];
       if (!feature || !(feature.meanNps === null || typeof feature.meanNps === 'number' && Number.isFinite(feature.meanNps) && feature.meanNps >= 0)) return true;
-      if (!v2 && !v3 && !sp) return false;
+      if (!v2 && !v3 && !v4 && !sp) return false;
       if (Object.keys(feature).length !== 3 || !['meanNps', 'duration', 'notes'].every(field => Object.hasOwn(feature, field))) return true;
       if (typeof feature.duration !== 'number' || !Number.isFinite(feature.duration) || feature.duration < 0 || !Number.isInteger(feature.notes) || feature.notes < 0) return true;
       // 빌더는 유효 구간 1초 미만이면 노트·시간은 그대로 두고 meanNps 만 null 로 낸다(insufficient_span).

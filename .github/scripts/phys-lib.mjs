@@ -27,6 +27,8 @@ function isSupportedDpTuple(versions) {
     versions.mean_version === 'mean-os-pattern-span-v2' && versions.q_version === 'q-samehand-2s-v1' && versions.time_axis_version === 'ta-20261004';
   if (versions?.model_version === 'phys-line-v3') return versions.line_version === 'phys-line-v3' &&
     versions.mean_version === 'mean-os-pattern-span-v3' && versions.q_version === 'q-samehand-2s-v1' && versions.time_axis_version === 'ta-20261004';
+  if (versions?.model_version === 'phys-line-v4') return versions.line_version === 'phys-line-v4' &&
+    versions.mean_version === 'mean-os-pattern-span-v4' && versions.q_version === 'q-samehand-2s-v1' && versions.time_axis_version === 'ta-20261004';
   return true;
 }
 
@@ -100,7 +102,7 @@ function makeRows(id, dump, charts, counts, playStyle = 'DP') {
 function isReadyFor(previous, id, versions, revision, playStyle = 'DP') {
   const absolute = previous?.absolute;
   const modelVersion = versions?.model_version;
-  const tupleVersion = modelVersion === 'phys-line-v2' || modelVersion === 'phys-line-v3';
+  const tupleVersion = modelVersion === 'phys-line-v2' || modelVersion === 'phys-line-v3' || modelVersion === 'phys-line-v4';
   return previous?.schema_version === 'coach-skill-evidence/1' && previous?.iidx_id === id && previous?.play_style === playStyle &&
     absolute?.status === 'ready' && absolute.source_revision === revision &&
     absolute.model_version === modelVersion && absolute.line_version === (tupleVersion ? versions.line_version : modelVersion) &&
@@ -161,9 +163,9 @@ export async function producePhysUser({ id, dump, versions, manifest, io, comput
     const modelHash = loaded.model.content_hash;
     const config = loaded.model.line_config ?? loaded.model;
     if (isSp && (config.model_version !== 'phys-line-sp-v1' || config.line_version !== 'phys-line-sp-v1' || config.mean_version !== 'mean-os-pattern-span-sp-v1' || !config.units || SP_AXES.some(axis => config.units[axis] !== 'notes/s/side'))) throw new Error('SP line config/version mismatch');
-    if (versions.model_version === 'phys-line-v2' || versions.model_version === 'phys-line-v3') {
+    if (versions.model_version === 'phys-line-v2' || versions.model_version === 'phys-line-v3' || versions.model_version === 'phys-line-v4') {
       const vendor = require('./vendor/physLine.js');
-      const expected = versions.model_version === 'phys-line-v3' ? vendor.CONFIG_V3 : vendor.CONFIG_V2;
+      const expected = versions.model_version === 'phys-line-v4' ? vendor.CONFIG_V4 : versions.model_version === 'phys-line-v3' ? vendor.CONFIG_V3 : vendor.CONFIG_V2;
       if (['model_version', 'line_version', 'mean_version', 'q_version', 'time_axis_version'].some(field => config[field] !== versions[field] || config[field] !== expected[field]) ||
           !Array.isArray(config.axes) || config.axes.length !== expected.axes.length || config.axes.some((axis, index) => axis !== expected.axes[index]) ||
           !config.units || Object.keys(expected.units).some(axis => config.units[axis] !== expected.units[axis])) throw new Error('line config/version mismatch');
@@ -180,12 +182,12 @@ export async function producePhysUser({ id, dump, versions, manifest, io, comput
     // 계산 설정은 모델 자산이 아니라 physLine 정본 설정을 쓴다(v1 은 기본값 그대로).
     const vendor = require('./vendor/physLine.js');
     const result = config.model_version === 'phys-line-v2' ? compute({ rows, config: vendor.CONFIG_V2 }) :
-      config.model_version === 'phys-line-v3' ? compute({ rows, config: vendor.CONFIG_V3 }) : isSp ? compute({ rows, config: vendor.CONFIG_SP }) : compute({ rows });
+      config.model_version === 'phys-line-v4' ? compute({ rows, config: vendor.CONFIG_V4 }) : config.model_version === 'phys-line-v3' ? compute({ rows, config: vendor.CONFIG_V3 }) : isSp ? compute({ rows, config: vendor.CONFIG_SP }) : compute({ rows });
     // 계산값에 리더 계약의 단위·배치 가정·검증된 자산 출처를 붙인다.
     const axes = Object.fromEntries(Object.entries(result.axes ?? {}).map(([axis, value]) => [axis, isSp ? {
       ...value, unit: 'notes/s/side', arrange_assumed: 'OFF', arrangeAssumed: true,
       provenance: value.provenance ?? { source: 'phys-assets', model_hash: modelHash, source_revision },
-    } : config.model_version === 'phys-line-v2' || config.model_version === 'phys-line-v3' ? {
+    } : config.model_version === 'phys-line-v2' || config.model_version === 'phys-line-v3' || config.model_version === 'phys-line-v4' ? {
       ...value,
       unit: config.units?.[axis],
       arrange_assumed: value.arrange_assumed ?? (rows.length && rows.every(row => row.arrange_assumed === rows[0].arrange_assumed)

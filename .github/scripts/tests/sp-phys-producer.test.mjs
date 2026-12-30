@@ -88,28 +88,29 @@ test('sp-phys-producer/6 — dp-envelope=JSON/hash동일', async () => {
 });
 
 const dpVersionsV2 = { model_version: 'phys-line-v2', line_version: 'phys-line-v2', mean_version: 'mean-os-pattern-span-v2', q_version: 'q-samehand-2s-v1', time_axis_version: 'ta-20261004' };
-const dpVersionsV3 = { ...dpVersionsV2, model_version: 'phys-line-v3', line_version: 'phys-line-v3', mean_version: 'mean-os-pattern-span-v3' };
+const dpVersionsV4 = { ...dpVersionsV2, model_version: 'phys-line-v4', line_version: 'phys-line-v4', mean_version: 'mean-os-pattern-span-v4' };
 const dpFixtureAssets = (config = vendor.CONFIG_V2) => {
   const features = Object.fromEntries(config.axes.map(axis => [axis, { meanNps: 3, duration: 5, notes: 10 }]));
   const row = chart('tx-a', { features });
   return { status: 'ready', model: { content_hash: 'c'.repeat(64), line_config: { ...config, content_hash: 'd'.repeat(64) } }, charts: new Map([[row.chartKey, row]]) };
 };
-const runDp = (io, dpVersions, config = dpVersions.model_version === 'phys-line-v3' ? vendor.CONFIG_V3 : vendor.CONFIG_V2, extra = {}) =>
+const runDp = (io, dpVersions, config = dpVersions.model_version === 'phys-line-v4' ? vendor.CONFIG_V4 : vendor.CONFIG_V2, extra = {}) =>
   producePhysUser({ id: 'U 1', dump: dump(), versions: dpVersions, manifest, io, assets: dpFixtureAssets(config), ...extra });
 
-test('v3 사용자 생성과 NPS', async () => {
+test('v4 사용자 생성과 NPS', async () => {
   const io = ioOf();
-  const result = await runDp(io, dpVersionsV3, vendor.CONFIG_V3, { computePhysLine: input => vendor.computePhysLine(input) });
+  const result = await runDp(io, dpVersionsV4, vendor.CONFIG_V4, { computePhysLine: input => vendor.computePhysLine(input) });
   assert.equal(result.status, 'ready');
   const saved = JSON.parse(io.state.writes[0].body);
   assert.equal(saved.schema_version, 'coach-skill-evidence/1');
-  assert.equal(saved.absolute.model_version, 'phys-line-v3');
-  assert.equal(saved.absolute.line_version, 'phys-line-v3');
-  assert.equal(saved.absolute.mean_version, 'mean-os-pattern-span-v3');
+  assert.equal(saved.absolute.model_version, 'phys-line-v4');
+  assert.equal(saved.absolute.line_version, 'phys-line-v4');
+  assert.equal(saved.absolute.mean_version, 'mean-os-pattern-span-v4');
   assert.equal(Object.keys(saved.absolute.axes).length, 37);
   assert.equal(saved.absolute.axes.HSTAIR_ONEHAND_L.unit, 'notes/s/hand');
   assert.equal(saved.absolute.axes.HSTAIR_ONEHAND_R.unit, 'notes/s/hand');
   assert.deepEqual(Object.keys(projectFeatureNps(saved, 'U 1', 'DP')), ['NOTES', 'CHORD', 'PEAK', 'CHARGE', 'SCRATCH', 'PHRASE', 'JACK', 'TRILL', 'RAND']);
+  assert.equal(projectFeatureNps(saved, 'U 1', 'DP').NOTES, null);
 });
 
 test('v2 사용자 결과 유지', async () => {
@@ -120,28 +121,27 @@ test('v2 사용자 결과 유지', async () => {
   assert.equal(saved.absolute.model_version, 'phys-line-v2');
   assert.equal(saved.absolute.mean_version, 'mean-os-pattern-span-v2');
   assert.equal(Object.keys(saved.absolute.axes).length, 35);
-  assert.deepEqual(Object.keys(projectFeatureNps(saved, 'U 1', 'DP')), ['NOTES', 'CHORD', 'PEAK', 'CHARGE', 'SCRATCH', 'PHRASE', 'JACK', 'TRILL', 'RAND']);
 });
 
-test('v3 사용자에 v2 tuple 거절', async () => {
-  const preview = await runDp(ioOf(), dpVersionsV3, vendor.CONFIG_V3, { dryRun: true });
+test('v4 요청에서 기존 v3 결과를 재사용하지 않음', async () => {
+  const preview = await runDp(ioOf(), dpVersionsV4, vendor.CONFIG_V4, { dryRun: true });
   const previousV2 = { schema_version: 'coach-skill-evidence/1', iidx_id: 'U 1', play_style: 'DP', absolute: {
-    status: 'ready', stale: false, source_revision: preview.source_revision, model_version: 'phys-line-v2', line_version: 'phys-line-v2',
-    mean_version: 'mean-os-pattern-span-v2', q_version: 'q-samehand-2s-v1', time_axis_version: 'ta-20261004', axes: {} } };
-  const io = ioOf({ 'phys/user/U%201.json': { body: JSON.stringify(previousV2), etag: 'saved-v2' } });
-  const generated = await runDp(io, dpVersionsV3, vendor.CONFIG_V3, { computePhysLine: input => vendor.computePhysLine(input) });
+    status: 'ready', stale: false, source_revision: preview.source_revision, model_version: 'phys-line-v3', line_version: 'phys-line-v3',
+    mean_version: 'mean-os-pattern-span-v3', q_version: 'q-samehand-2s-v1', time_axis_version: 'ta-20261004', axes: {} } };
+  const io = ioOf({ 'phys/user/U%201.json': { body: JSON.stringify(previousV2), etag: 'saved-v3' } });
+  const generated = await runDp(io, dpVersionsV4, vendor.CONFIG_V4, { computePhysLine: input => vendor.computePhysLine(input) });
   assert.equal(generated.status, 'ready');
   assert.equal(generated.changed, true);
-  assert.equal(JSON.parse(io.state.writes[0].body).absolute.model_version, 'phys-line-v3');
+  assert.equal(JSON.parse(io.state.writes[0].body).absolute.model_version, 'phys-line-v4');
   const recordV3 = { schema_version: 'coach-skill-evidence/1', iidx_id: 'U 1', play_style: 'DP', absolute: {
     status: 'ready', stale: false, model_version: 'phys-line-v3', line_version: 'phys-line-v3', mean_version: 'mean-os-pattern-span-v3',
     q_version: 'q-samehand-2s-v1', time_axis_version: 'ta-20261004',
     axes: Object.fromEntries(vendor.AXES_V3.map(axis => [axis, { line: 1, unit: vendor.UNIT_V3[axis] }])) } };
-  assert.equal(projectFeatureNps(recordV3, 'U 1', 'DP').NOTES, 1);
+  assert.equal(projectFeatureNps(recordV3, 'U 1', 'DP'), null);
   recordV3.absolute.mean_version = 'mean-os-pattern-span-v2';
   assert.equal(projectFeatureNps(recordV3, 'U 1', 'DP'), null);
   const mixedIo = ioOf();
-  const result = await runDp(mixedIo, { ...dpVersionsV3, mean_version: 'mean-os-pattern-span-v2' }, vendor.CONFIG_V3);
+  const result = await runDp(mixedIo, { ...dpVersionsV4, mean_version: 'mean-os-pattern-span-v3' }, vendor.CONFIG_V4);
   assert.equal(result.status, 'skipped');
   assert.equal(result.reason, 'versions_mismatch');
   assert.equal(mixedIo.state.reads.length, 0);
