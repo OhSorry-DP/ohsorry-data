@@ -183,5 +183,5 @@ test('SP serving persona preserves rel and DP', (t) => {
   for (const chart of dpCharts) dpR.featScores[chart.textageSongId] = { DP_ANO: { HANDS_LHAND: 80 } };
   t.mock.method(Date.prototype, 'toISOString', () => '2026-09-30T00:00:00.000Z');
   assert.deepEqual(personaFor(dpCharts, dpR), personaFor(dpCharts, dpR));
-  assert.equal(personaFor(dpCharts, dpR).layoutProfile.length, 16);
+  assert.equal(personaFor(dpCharts, dpR).layoutProfile.length, 18);
 });

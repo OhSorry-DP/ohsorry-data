@@ -244,8 +244,8 @@ test('운영 점수 자원은 한 번 파싱해 공유하고 잔차는 richRepor
     assert.ok(reportProfiles.slice(0, 3).every(profile => profile.handDiff.calculated === true));
     assert.ok(reportProfiles.slice(3).every(profile => profile.handDiff.calculated === true));
     assert.ok(reportProfiles.every(profile => profile.feats.NOTES === 0.25));
-    assert.ok(first.layoutProfile.length <= 16);
-    assert.ok(second.layoutProfile.length <= 16);
+    assert.ok(first.layoutProfile.length <= 18);
+    assert.ok(second.layoutProfile.length <= 18);
     assert.equal(first.head, 'ok');
     assert.equal(second.head, 'ok');
     assert.equal(R.handDiffMeasurementVersion, HANDDIFF_MEASUREMENT_VERSION);
@@ -362,16 +362,17 @@ test('DP persona remains null below 30 charts', () => {
   assert.equal(personaFor(chartsFromGridRows(rows.slice(0, 29), meta), R), null);
 });
 
-test('layout 16 axes mapping', () => {
+test('layout 18 axes mapping', () => {
   const { rows, meta } = fixture();
   const { R, calls } = resources({ NOTES: 0.25, __entries: rows.map((r) => ({ chartId: `${r.textage_song_id}|DP_ANO`, residual: 1 })) });
   for (const r of rows) R.featScores[r.textage_song_id] = { DP_ANO: { HANDS_LHAND: 80 } };
   const result = personaFor(chartsFromGridRows(rows, meta), R);
-  assert.equal(result.layoutProfile.length, 16);
+  assert.equal(result.layoutProfile.length, 18);
   assert.deepEqual(result.layoutProfile.map(({ key }) => key), [
     'HSTAIR_ONEHAND', 'HSTAIR_SYNC', 'HSTAIR_SYM', 'HSTAIR_ASYM', 'SPIRAL_UP', 'SPIRAL_DN',
     'HANDS_LHAND', 'HANDS_RHAND', 'HANDS_SAME', 'HANDS_DIFF', 'HANDS_CROSS', 'HANDS_INDEP',
     'HANDS_ROLE', 'JUMP_WIDE', 'PHRASE_LOOP_FAST', 'PEAK_CHORD_SIZE',
+    'HSTAIR_ONEHAND_L', 'HSTAIR_ONEHAND_R',
   ]);
   assert.equal(result.layoutProfile[6].label,
     calls.profiles[0].layoutProfile.find(({ key }) => key === 'HANDS_LHAND').label);
@@ -379,6 +380,7 @@ test('layout 16 axes mapping', () => {
     'HSTAIR_ONEHAND', 'HSTAIR_SYNC', 'HSTAIR_SYM', 'HSTAIR_ASYM', 'SPIRAL_UP', 'SPIRAL_DN',
     'HANDS_LHAND', 'HANDS_RHAND', 'HANDS_SAME', 'HANDS_DIFF', 'HANDS_CROSS', 'HANDS_INDEP',
     'HANDS_ROLE', 'JUMP_WIDE', 'PHRASE_LOOP_FAST', 'PEAK_CHORD_SIZE',
+    'HSTAIR_ONEHAND_L', 'HSTAIR_ONEHAND_R',
   ]);
 });
 
@@ -533,11 +535,12 @@ test('DP 신규 persona 축의 배치와 16칸', () => {
   ]);
   assert.equal(existingAxes.size, 9);
   assert.equal(spiralAxes.size, 4);
-  assert.equal(normal.result.layoutProfile.length, 16);
+  assert.equal(normal.result.layoutProfile.length, 18);
   assert.deepEqual(normal.result.layoutProfile.map(({ key }) => key), [
     'HSTAIR_ONEHAND', 'HSTAIR_SYNC', 'HSTAIR_SYM', 'HSTAIR_ASYM', 'SPIRAL_UP', 'SPIRAL_DN',
     'HANDS_LHAND', 'HANDS_RHAND', 'HANDS_SAME', 'HANDS_DIFF', 'HANDS_CROSS', 'HANDS_INDEP',
     'HANDS_ROLE', 'JUMP_WIDE', 'PHRASE_LOOP_FAST', 'PEAK_CHORD_SIZE',
+    'HSTAIR_ONEHAND_L', 'HSTAIR_ONEHAND_R',
   ]);
 });
 
@@ -917,7 +920,7 @@ test('DP 나선계단 네 축의 실제 배치와 공개 경계', () => {
   }
   assert.equal(random.internal, null);
   assert.deepEqual(random.calls.weakness[0].allCharts.map(({ arrange }) => arrange), Array(30).fill(-1));
-  assert.equal(normal.result.layoutProfile.length, 16);
+  assert.equal(normal.result.layoutProfile.length, 18);
   assert.equal(Object.hasOwn(normal.result, 'spiralAxes'), false);
   assert.deepEqual(Object.keys(normal.result), [
     'head', 'oneLiner', 'prose', 'report', 'tags', 'rel', 'nCharts', '_v', 'i18n', 'layoutProfile',
