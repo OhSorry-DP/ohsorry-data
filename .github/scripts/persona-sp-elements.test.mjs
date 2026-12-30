@@ -14,7 +14,7 @@ const SP_AXES = [
 
 function spFixture(count, scoreFor = () => ({})) {
   const ownSp = Array.from({ length: count }, (_, i) => ({
-    title: `song${i}`,
+    title: `song${i}`, textageSongId: `tx${i}`,
     diff: 'ANOTHER',
     exScore: 2 * (i + 1),
     gameLevel: 12,
@@ -22,7 +22,7 @@ function spFixture(count, scoreFor = () => ({})) {
   const noteByKey = new Map();
   const scoresByKey = new Map();
   for (let i = 0; i < count; i++) {
-    const key = `${ownSp[i].title}|${ownSp[i].diff}`;
+    const key = `${ownSp[i].textageSongId}|${ownSp[i].diff}`;
     noteByKey.set(key, 100);
     scoresByKey.set(key, {
       NOTES: 100,
@@ -34,10 +34,11 @@ function spFixture(count, scoreFor = () => ({})) {
   const calls = [];
   const R = {
     norm: (value) => value,
+    textageMeta: { songs: Object.fromEntries(ownSp.map(chart => [chart.textageSongId, { title: chart.title }])) },
     spKeymaps: {
       noteByKey,
       scoresByKey,
-      bpmByNorm: new Map(),
+      bpmById: new Map(),
       offByKey: new Map(),
     },
     spRateRef: null,
@@ -165,6 +166,7 @@ test('SP serving persona preserves rel and DP', (t) => {
   const dpR = {
     patternsMap: {}, ratingData: {}, zasaData: [], rateRef: {}, featScores: {},
     norm: (value) => value,
+    textageMeta: { songs: Object.fromEntries(ownSp.map(chart => [chart.textageSongId, { title: chart.title }])) },
     weaknessLib: {
       FEATS: ['NOTES'],
       calcUserWeakness: ({ allCharts }) => ({

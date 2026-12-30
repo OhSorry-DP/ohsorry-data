@@ -37,7 +37,7 @@ function resources() {
     spKeymaps: {
       scoresByKey: new Map([['test|ANOTHER', {}]]),
       noteByKey: new Map([['test|ANOTHER', 1000]]),
-      bpmByNorm: new Map([['test', 180]]),
+      bpmById: new Map([['test', 180]]),
       offByKey: new Map(),
     },
     popmeanSp: { axes: { layout: { DOUBLE_STAIR: { mu: 0, sd: 1 } } }, derived: { sample: { mu: 0, sd: 1 } } },

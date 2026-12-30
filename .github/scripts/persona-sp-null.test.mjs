@@ -4,7 +4,7 @@ import { spPersonaFor } from './persona-lib.mjs';
 
 function spFixture(delayScores) {
   const ownSp = Array.from({ length: 30 }, (_, i) => ({
-    title: `song${i}`,
+    title: `song${i}`, textageSongId: `tx${i}`,
     diff: 'ANOTHER',
     exScore: i < 11 ? (i === 10 ? 100 : 100 + 2 * i) : 0,
     gameLevel: i + 1,
@@ -15,7 +15,7 @@ function spFixture(delayScores) {
 
   for (let i = 0; i < ownSp.length; i++) {
     const chart = ownSp[i];
-    const key = `${chart.title}|${chart.diff}`;
+    const key = `${chart.textageSongId}|${chart.diff}`;
     noteByKey.set(key, 100);
     scoresByKey.set(key, {
       DELAY: delayScores[i] ?? 0,
@@ -30,10 +30,11 @@ function spFixture(delayScores) {
   const profiles = [];
   const R = {
     norm: (value) => value,
+    textageMeta: { songs: Object.fromEntries(ownSp.map(chart => [chart.textageSongId, { title: chart.title }])) },
     spKeymaps: {
       noteByKey,
       scoresByKey,
-      bpmByNorm: new Map(),
+      bpmById: new Map(),
       offByKey: new Map(),
     },
     spRateRef,

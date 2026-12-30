@@ -71,9 +71,9 @@ test('deferred dump preserves both previous personas and fails closed on unreada
 test('single mode SP matches direct dump SP engine with identical grid input', () => {
   const rows = Array.from({ length: 30 }, (_, i) => ({ song_id: i + 1, title: `song${i}`, textage_song_id: `tx${i}`, diff: 3, ex_score: 100, lamp: 5, bp: i }));
   const R = { textageMeta: { songs: Object.fromEntries(rows.map(r => [r.textage_song_id, { notes: { SA: 100 }, levels: { SA: 12 } }])) },
-    norm: s => s, spKeymaps: { noteByKey: new Map(), scoresByKey: new Map(), bpmByNorm: new Map(), offByKey: new Map() },
+    norm: s => s, spKeymaps: { noteByKey: new Map(), scoresByKey: new Map(), bpmById: new Map(), offByKey: new Map() },
     personaLib: { richReportOf: (profile, lang = 'ko') => ({ head: lang, report: JSON.stringify(profile), persona: { oneLiner: 'summary', prose: 'prose', tags: [], rel: { NOTES: 1 } } }) } };
-  for (const r of rows) { R.spKeymaps.noteByKey.set(`${r.title}|ANOTHER`, 100); R.spKeymaps.scoresByKey.set(`${r.title}|ANOTHER`, { SARA_RHYTHM: {}, KEY_RHYTHM: {} }); }
+  for (const r of rows) { R.spKeymaps.noteByKey.set(`${r.textage_song_id}|ANOTHER`, 100); R.spKeymaps.scoresByKey.set(`${r.textage_song_id}|ANOTHER`, { SARA_RHYTHM: {}, KEY_RHYTHM: {} }); }
   const expected = engine.spPersonaFor(engine.spChartsFromGridRows(rows, R.textageMeta), R);
   const actual = personaFields({ dp: [], sp: rows.map(({ title, textage_song_id, ...row }) => row) }, R, new Map(rows.map(r => [r.song_id, r])), [], engine).spPersona;
   assert.ok(expected); assert.ok(actual);

@@ -249,7 +249,7 @@ export function validSpPersonaResources(R, engine) {
     && typeof R?.norm === 'function'
     && maps?.scoresByKey instanceof Map && maps.scoresByKey.size
     && maps.noteByKey instanceof Map && maps.noteByKey.size
-    && maps.bpmByNorm instanceof Map && maps.bpmByNorm.size
+    && maps.bpmById instanceof Map && maps.bpmById.size
     && maps.offByKey instanceof Map
     && typeof engine?.spChartsFromGridRows === 'function'
     && typeof engine?.spPersonaFor === 'function'

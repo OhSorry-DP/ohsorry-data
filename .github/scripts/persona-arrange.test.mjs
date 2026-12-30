@@ -337,14 +337,15 @@ test('DP rel is copied from the rich persona with canonical keys and finite valu
 test('SP rel is copied from the rich persona and keeps the 30 chart gate', () => {
   const rel = { NOTES: -1.9, CHORD: 2.4, PEAK: 0, 'SOF-LAN': 1 };
   const { R, calls } = relResources(rel);
-  const ownSp = Array.from({ length: 30 }, (_, i) => ({ title: `song${i}`, diff: 'ANOTHER', exScore: 100 }));
-  const noteByKey = new Map(), scoresByKey = new Map(), bpmByNorm = new Map(), offByKey = new Map();
+  const ownSp = Array.from({ length: 30 }, (_, i) => ({ title: `song${i}`, textageSongId: `tx${i}`, diff: 'ANOTHER', exScore: 100 }));
+  const noteByKey = new Map(), scoresByKey = new Map(), bpmById = new Map(), offByKey = new Map();
   for (const chart of ownSp) {
-    const key = `${chart.title}|${chart.diff}`;
+    const key = `${chart.textageSongId}|${chart.diff}`;
     noteByKey.set(key, 100);
     scoresByKey.set(key, { SARA_RHYTHM: {}, KEY_RHYTHM: {} });
   }
-  R.spKeymaps = { noteByKey, scoresByKey, bpmByNorm, offByKey };
+  R.textageMeta = { songs: Object.fromEntries(ownSp.map(chart => [chart.textageSongId, { title: chart.title }])) };
+  R.spKeymaps = { noteByKey, scoresByKey, bpmById, offByKey };
   R.spRateRef = null;
   assert.equal(spPersonaFor(ownSp.slice(0, 29), R), null);
   const result = spPersonaFor(ownSp, R);

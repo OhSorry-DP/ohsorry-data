@@ -390,12 +390,12 @@ export async function loadPersonaResources(opts = {}) {
       for (const cn in src.c || {}) if (src.c[cn] != null) patternsMap[sid].c[cn] = src.c[cn];
     }
   }
-  // SP 키맵 — scoresByKey(norm|diff → 피처/리듬) / noteByKey / bpmByNorm / offByKey(무리 정배 성분).
+  // SP 키맵 — scoresByKey(ID|diff → 피처/리듬) / noteByKey / bpmById / offByKey(무리 정배 성분).
   let spKeymaps = null;
   if (spSlimRaw && textageMeta && textageMeta.songs) {
     const spSlim = spSlimRaw.scores || spSlimRaw;
     const meta = textageMeta.songs;
-    const scoresByKey = new Map(), noteByKey = new Map(), bpmByNorm = new Map(), offByKey = new Map();
+    const scoresByKey = new Map(), noteByKey = new Map(), bpmById = new Map(), offByKey = new Map(), idsByNorm = new Map();
     const residWeightsByKey = new Map(), starByKey = new Map();
     const residFeatureKey = { notes: 'NOTES', chord: 'CHORD', peak: 'PEAK', charge: 'CHARGE', scratch: 'SCRATCH', soflan: 'SOF-LAN', phrase: 'PHRASE', jack: 'JACK', trill: 'TRILL', rand: 'RAND' };
     const residWeights = spSlimRaw.residWeights || {};
@@ -414,7 +414,7 @@ export async function loadPersonaResources(opts = {}) {
       for (const diff in SP_DIFF_TO_KEY) {
         const sc = spSlim[id][SP_DIFF_TO_KEY[diff]];
         if (sc) {
-          const key = norm(m.title) + '|' + diff;
+          const key = id + '|' + diff;
           scoresByKey.set(key, sc);
           const weight = residWeights[id]?.[SP_DIFF_TO_KEY[diff]];
           if (weight) residWeightsByKey.set(key, Object.fromEntries(Object.entries(residFeatureKey).map(([source, target]) => [target, weight[target] ?? weight[source]])));
@@ -425,10 +425,12 @@ export async function loadPersonaResources(opts = {}) {
     }
     for (const id in meta) {
       const m = meta[id]; if (!m || !m.title) continue;
-      const nk = norm(m.title);
+      const titleNorm = norm(m.title);
+      if (!idsByNorm.has(titleNorm)) idsByNorm.set(titleNorm, []);
+      idsByNorm.get(titleNorm).push(id);
       const bs = String(m.bpm == null ? '' : m.bpm).trim();
-      if (!bpmByNorm.has(nk)) bpmByNorm.set(nk, /^\d+$/.test(bs) ? parseInt(bs, 10) : null);
-      if (m.notes) for (const diff in SP_TKEY) { const nc = m.notes[SP_TKEY[diff]]; if (nc > 0) { const k = nk + '|' + diff; if (!noteByKey.has(k)) noteByKey.set(k, nc); } }
+      bpmById.set(id, /^\d+$/.test(bs) ? parseInt(bs, 10) : null);
+      if (m.notes) for (const diff in SP_TKEY) { const nc = m.notes[SP_TKEY[diff]]; if (nc > 0) { const k = id + '|' + diff; if (!noteByKey.has(k)) noteByKey.set(k, nc); } }
     }
     if (spArrange) {
       for (const id in spArrange) {
@@ -436,11 +438,11 @@ export async function loadPersonaResources(opts = {}) {
         const e = spArrange[id]; if (!e || !e.title || !e.charts) continue;
         for (const diff in SP_DIFF_TO_KEY) {
           const c = e.charts[SP_DIFF_TO_KEY[diff]];
-          if (c && c.cat && c.cat.off) offByKey.set(norm(e.title) + '|' + diff, c.cat.off);
+          if (c && c.cat && c.cat.off) offByKey.set(id + '|' + diff, c.cat.off);
         }
       }
     }
-    spKeymaps = { scoresByKey, noteByKey, bpmByNorm, offByKey, residWeightsByKey, starByKey };
+    spKeymaps = { scoresByKey, noteByKey, bpmById, offByKey, idsByNorm, residWeightsByKey, starByKey };
   }
   // persona usernorm 인구 통계 — repo 루트 persona-pop.json(있으면). { dp: {NOTES:{mean,sd},.., _relSd}, sp: {..} }
   //   축별 인구 편향("누구나 낮은 축"이 전원 약점으로 잡히는 문제)을 걷어내는 데 쓴다.
@@ -762,20 +764,31 @@ export function spReachNpsFor(ownSp, R) {
   return { ok: true, value: { keyboard, scratch, bands }, excluded };
 }
 
+function resolvedSpTextageId(chart, R) {
+  if (!chart) return null;
+  if (chart.textageSongId == null) return null;
+  const id = String(chart.textageSongId);
+  if (Object.hasOwn(R.textageMeta.songs, id)) return id;
+  const ids = R.spKeymaps.idsByNorm?.get(R.norm(chart.title)) || [];
+  return ids.length === 1 ? ids[0] : null;
+}
+
 function spResidRows(ownSp, R) {
   const { noteByKey, scoresByKey } = R.spKeymaps;
   const rows = [];
   for (const c of ownSp) {
     if (!c || !c.title || !c.diff) continue;
     if (typeof c.exScore !== 'number' || c.exScore <= 0) continue;
-    const key = R.norm(c.title) + '|' + c.diff;
+    const textageSongId = resolvedSpTextageId(c, R);
+    if (textageSongId == null) continue;
+    const key = textageSongId + '|' + c.diff;
     const nc = noteByKey.get(key); if (typeof nc !== 'number' || nc <= 0) continue;
     const sc = scoresByKey.get(key); if (!sc) continue;
     if (R.spResidVersion !== 2 && (!sc.SARA_RHYTHM && !sc.KEY_RHYTHM)) continue;
     const gl = (typeof c.gameLevel === 'number' && c.gameLevel > 0) ? c.gameLevel : 0;
     const rate = c.exScore / (nc * 2) * 100;
     if (R.spResidVersion === 2 && !Number.isFinite(rate)) continue;
-    rows.push({ rate, gl, key, sc });
+    rows.push({ rate, gl, key, textageSongId, sc });
   }
   if (!rows.length) return [];
   // 신식은 채보별 최고 기록 하나만 쓴다(구식은 종전대로 전부).
@@ -958,10 +971,10 @@ function computeSpMuriProfile(rows, offByKey) {
   }
   return out.length ? out : null;
 }
-function computeSpBpmProfile(rows, bpmByNorm) {
+function computeSpBpmProfile(rows, bpmById) {
   const agg = {};
   for (const r of rows) {
-    const b = bpmByNorm.get(r.key.split('|')[0]);
+    const b = bpmById.get(r.textageSongId);
     if (typeof b !== 'number') continue;
     const bk = Math.floor(b / 10) * 10;
     if (!agg[bk]) agg[bk] = { sum: 0, n: 0, keys: new Set() };
@@ -1007,7 +1020,8 @@ export function spPersonaFor(ownSp, R) {
   //   과거엔 resid(= SP feature score 매칭 + exScore>0, 사실상 SP12 중심) 에도 30 하한이 있어, SP 를
   //   587곡 친 유저가 매칭 24곡이라는 이유로 리포트를 못 받았다. SP12 를 30곡 안 쳐도 생성한다.
   if (!R.spKeymaps || !Array.isArray(ownSp) || ownSp.length < MIN_CHARTS) return null;
-  const resid = spResidRows(ownSp, R);
+  const resolvedOwnSp = ownSp.map((chart) => ({ ...chart, textageSongId: resolvedSpTextageId(chart, R) }));
+  const resid = spResidRows(resolvedOwnSp, R);
   const feats = spFeatAptitude(resid, R);
   if (!feats) return null;
   const rhythmResid = R.spResidVersion === 2 ? resid.filter((r) => r.sc.SARA_RHYTHM || r.sc.KEY_RHYTHM) : resid;
@@ -1023,8 +1037,8 @@ export function spPersonaFor(ownSp, R) {
     feats, mirror: null, featsL: null, featsR: null,
     lampStats: spLampStats(ownSp),   // 풀콤보/EX하드 마스터 칭호 (SP scores lamp 비중)
     // 스코어링 마스터 — 어나더+ MAX-권 비율 (노트수는 SP 키맵 조회. 2026-08-10 기준 교체)
-    maxMinusStats: maxMinusStatsOf(ownSp, (c) => R.spKeymaps.noteByKey.get(R.norm(c.title) + '|' + c.diff)),
-    bpmProfile: computeSpBpmProfile(rhythmResid, R.spKeymaps.bpmByNorm),
+    maxMinusStats: maxMinusStatsOf(resolvedOwnSp, (c) => c.textageSongId == null ? null : R.spKeymaps.noteByKey.get(c.textageSongId + '|' + c.diff)),
+    bpmProfile: computeSpBpmProfile(rhythmResid, R.spKeymaps.bpmById),
     kensei: computeSpKensei(rhythmResid),
     scratchProfile: tierProfileOf(rhythmResid, (sc) => { const sr = sc.SARA_RHYTHM; if (!sr || (sr.rollN || 0) < 20) return null; return tierSharesOfHist(sr.ioiSec); }),
     trillProfile: tierProfileOf(rhythmResid, (sc) => tierSharesOfHist(spKeyRhythmHist(sc, ['tr']))),
