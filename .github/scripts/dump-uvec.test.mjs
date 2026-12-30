@@ -119,16 +119,33 @@ test('plays 첫 객체 추가·삭제·본문만 변경은 해당 유저를 재�
   state.users.A.playsEtag = 'before';
   assert.deepEqual(selectTargets(users, arrangements, state, 'k', new Map([['A', 'after']])), ['A']);
 });
-test('plays API 라우팅은 R2 reader의 전체 1000행을 보존한다', async () => {
-  const rows = Array.from({ length: 1000 }, (_, i) => ({ timestamp: String(i) }));
+test('plays 서명과 analysis 응답은 지정 필드를 제외하고 limit 호환과 순서를 보존한다', async () => {
+  const plays = [
+    { timestamp: '2026-01-01T00:00:00.000Z', song_id: '123', title: '가', difficulty: 'DPA', notes: '100', ex_score: '180', detail: { v: 1 }, lane_order_p1: '0123456' },
+    { timestamp: '2026-01-02T00:00:00.000Z', song_id: '456', difficulty: 'DPH', notes: '200', ex_score: '300', lane_order_p2: '6543210' },
+  ];
+  assert.equal(playsSignature(plays), '2-28a242cffb4e9228');
+  assert.equal(Object.hasOwn(plays[0], 'detail'), true);
+  const rows = Array.from({ length: 1100 }, (_, i) => ({ timestamp: String(i), detail: { v: 1 }, lane_order_p1: '0123456', nested: { detail: true } }));
   const fetchSlice = createSliceFetch({ read: async () => null, readPlays: async () => ({ plays: rows }),
     network: async () => assert.fail('공개 plays fetch 금지'), assets: {} });
+  const analysisResponse = await fetchSlice('https://iidx.in/api/ABC/plays?analysis=1');
+  const analysis = await analysisResponse.json();
+  assert.equal(analysisResponse.status, 200);
+  assert.deepEqual(Object.keys(analysis), ['iidx_id', 'plays']);
+  assert.deepEqual(analysis.plays[0], { timestamp: '0', nested: { detail: true } });
+  assert.equal(analysis.plays[0].timestamp, '0');
+  assert.equal(analysis.plays.at(-1).timestamp, '1099');
   const response = await fetchSlice('https://iidx.in/api/ABC/plays?limit=1000');
-  assert.equal((await response.json()).plays.length, 1000);
-});
-test('data와 Web 서명은 동일한 고정 plays 픽스처에 같은 문자열을 만든다', () => {
-  const plays = [{ timestamp: '2026-12-19T01:00:00Z', song_id: '曲🎵', difficulty: 'DPH', ex_score: '1234' }];
-  assert.equal(playsSignature(plays), '1-34e40688428afba7');
+  const legacy = await response.json();
+  assert.equal(legacy.plays.length, 1000);
+  assert.equal(legacy.plays[0].timestamp, '100');
+  assert.equal(legacy.plays.at(-1).timestamp, '1099');
+  for (const query of ['analysis=1&x=1', 'analysis=0', 'analysis=1&analysis=1']) {
+    const bad = await fetchSlice(`https://iidx.in/api/ABC/plays?${query}`);
+    assert.equal(bad.status, 400);
+    assert.deepEqual(await bad.json(), { error: 'bad_analysis' });
+  }
 });
 test('plays 문서는 있지만 INF DP 행이 없는 유저도 완료하고 plays ETag를 기록한다', async (t) => {
   const f = await fixture(t, ['A1']);

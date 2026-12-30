@@ -134,7 +134,7 @@ test('plays 문서 검증은 Web 정본과 유효·무효 코퍼스에서 일치
     (row) => { row.lane_order_p1 = '0012345'; },
     (row) => { row.detail = { v: 1 }; },
   ]) { const row = playRow(); mutate(row); invalid.push({ v: 1, plays: [row] }); }
-  invalid.push({ v: 2, plays: [] }, { v: 1, plays: Array(1001).fill(playRow()) });
+  invalid.push({ v: 2, plays: [] });
   const boundary = playRow(); boundary.title = 'a'.repeat(4096);
   const overBoundary = playRow(); overBoundary.title = 'a'.repeat(4097);
   const maxRows = { v: 1, plays: Array(1000).fill(playRow()) };
@@ -146,6 +146,17 @@ test('plays 문서 검증은 Web 정본과 유효·무효 코퍼스에서 일치
     assert.equal(validatePlaysDocument(document), expected);
     assert.equal(validatePlaysDocument(document), validateWebPlaysDocument(document));
   }
+});
+
+test('장기 plays 문서는 11000행과 유효한 archiveAccountId만 허용한다', () => {
+  const row = playRow();
+  assert.equal(validatePlaysDocument({ v: 1, plays: Array(11000).fill(row) }), true);
+  assert.equal(validatePlaysDocument({ v: 1, plays: Array(11001).fill(row) }), false);
+  assert.equal(validatePlaysDocument({ v: 1, archiveAccountId: 'acct_owner-1', plays: [row] }), true);
+  for (const archiveAccountId of ['', 'account_1', 1, null]) {
+    assert.equal(validatePlaysDocument({ v: 1, archiveAccountId, plays: [row] }), false);
+  }
+  assert.equal(validatePlaysDocument({ v: 1, plays: [row] }), true);
 });
 
 test('빈 plays persona 직렬화는 기존 인자 경로와 바이트가 같다', () => {

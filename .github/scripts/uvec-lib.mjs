@@ -13,7 +13,14 @@ const stableValue = (value) => {
   return JSON.stringify(value);
 };
 export function playsSignature(plays) {
-  const value = stableValue(plays);
+  const value = stableValue(plays.map((row) => {
+    if (!row || typeof row !== 'object' || Array.isArray(row)) return row;
+    const copy = { ...row };
+    delete copy.detail;
+    delete copy.lane_order_p1;
+    delete copy.lane_order_p2;
+    return copy;
+  }));
   let hashA = 0x811c9dc5, hashB = 0x9e3779b9;
   for (let i = 0; i < value.length; i += 1) {
     const code = value.charCodeAt(i);
@@ -170,9 +177,23 @@ export function createSliceFetch({ read, readPlays = null, readAsset = null, net
     const playsMatch = url.pathname.match(/^\/api\/([A-Za-z][A-Za-z0-9]*)\/plays$/);
     if (playsMatch && readPlays) {
       const id = decodeURIComponent(playsMatch[1]);
+      const analysisValues = url.searchParams.getAll('analysis');
+      const hasAnalysis = analysisValues.length > 0;
+      if (hasAnalysis && (analysisValues.length !== 1 || analysisValues[0] !== '1' || [...url.searchParams.keys()].some((name) => name !== 'analysis'))) {
+        return new Response(JSON.stringify({ error: 'bad_analysis' }), { status: 400, headers: { 'content-type': 'application/json' } });
+      }
       try {
         const value = await readPlays(id);
-        return new Response(JSON.stringify({ iidx_id: id, plays: value.plays }), { status: 200, headers: { 'content-type': 'application/json' } });
+        const plays = hasAnalysis
+          ? value.plays.map((row) => {
+            const copy = { ...row };
+            delete copy.detail;
+            delete copy.lane_order_p1;
+            delete copy.lane_order_p2;
+            return copy;
+          })
+          : value.plays.slice(-1000);
+        return new Response(JSON.stringify({ iidx_id: id, plays }), { status: 200, headers: { 'content-type': 'application/json' } });
       } catch (error) { failures.push(error); throw error; }
     }
     if (!cache.has(url.href)) cache.set(url.href, (async () => {

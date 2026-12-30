@@ -82,7 +82,8 @@ function validPlayDetail(detail, timestamp) {
 
 // Web functions/api/me/plays.js 의 저장 문서 계약과 동일하게 검증한다.
 export function validatePlaysDocument(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value) || value.v !== 1 || !Array.isArray(value.plays) || value.plays.length > 1000) return false;
+  if (!value || typeof value !== 'object' || Array.isArray(value) || value.v !== 1 || !Array.isArray(value.plays) || value.plays.length > 11000
+    || (value.archiveAccountId !== undefined && (typeof value.archiveAccountId !== 'string' || !/^acct_.+$/.test(value.archiveAccountId)))) return false;
   return value.plays.every((row) => row && typeof row === 'object' && !Array.isArray(row)
     && Object.keys(row).every((key) => PLAY_KEYS.includes(key))
     && PLAY_COLUMNS.every((key) => typeof row[key] === 'string' && playByteLength(row[key]) <= 4096)
