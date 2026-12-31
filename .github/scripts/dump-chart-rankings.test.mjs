@@ -240,9 +240,13 @@ test('뮤직 all은 같은 유저의 SP·DP를 곡에서 합치고 all 단독 �
 test('수동 재계산은 선택한 기존 고정 기간만 교체한다', async () => {
   const oldPeriod = { key: '2026-12-30', from: '2026-12-30', to: '2026-12-30', all: [], byDiff: { 1: [], 2: [], 3: [], 4: [] } };
   const replacement = { ...oldPeriod, all: [[5, 2, 3, 4]], byDiff: { 1: [], 2: [], 3: [], 4: [[5, 2, 3]] } };
+  const emptyRolling = (key, from, to) => ({ key, from, to, all: [], byDiff: { 1: [], 2: [], 3: [], 4: [] } });
   let saved;
   const result = await publishMusicRankings({ mode: 'publish', selected: [{ mode: 'dp', type: 'day', period: { key: oldPeriod.key } }],
-    periods: new Map([['dp-day-2026-12-30', replacement]]), getText: async (key) => key === 'data/music-ranking-dp-day.json'
+    periods: new Map([['dp-day-2026-12-30', replacement], ['dp-rolling-now', emptyRolling('now', '2026-12-25', '2026-12-31')],
+      ['dp-rolling-prev', emptyRolling('prev', '2026-12-24', '2026-12-30')],
+      ['sp-rolling-now', emptyRolling('now', '2026-12-25', '2026-12-31')],
+      ['sp-rolling-prev', emptyRolling('prev', '2026-12-24', '2026-12-30')]]), getText: async (key) => key === 'data/music-ranking-dp-day.json'
       ? JSON.stringify({ v: 1, periods: [oldPeriod] }) : null,
     putText: async (key, body) => { if (key === 'data/music-ranking-dp-day.json') saved = JSON.parse(body); return { ok: true }; }, log: quiet });
   assert.equal(result.failures, 0);
