@@ -949,6 +949,13 @@ var init_playdata = __esm({
       ["menu", "Recommend \uD558\uC704 \uBA54\uB274", "Recommend \u30B5\u30D6\u30E1\u30CB\u30E5\u30FC", "Recommend submenu"],
       ["recommended", "\uCD94\uCC9C\uACE1", "\u304A\u3059\u3059\u3081\u66F2", "Recommended"],
       ["training", "\uC5F0\uC2B5\uACE1 \uCD94\uCC9C", "\u7DF4\u7FD2\u66F2", "Practice"],
+      ["practiceJack", "\uC7AD", "\u7E26\u9023", "Jacks"],
+      ["practiceJackSpeed", "\uC7AD \uC18D\uB3C4", "\u7E26\u9023\u901F\u5EA6", "Jack speed"],
+      ["practiceAxisSpeed", "\uCD95\uC5F0\uD0C0", "\u8EF8\u9023\u6253", "Axis jacks"],
+      ["practiceMixStair", "\uC11E\uC778 \uACC4\uB2E8", "\u6DF7\u5408\u968E\u6BB5", "Mixed stairs"],
+      ["practiceMixTrill", "\uC11E\uC778 \uD2B8\uB9B4", "\u6DF7\u5408\u30C8\u30EA\u30EB", "Mixed trills"],
+      ["practicePoly", "\uD3F4\uB9AC\uB9AC\uB4EC", "\u30DD\u30EA\u30EA\u30BA\u30E0", "Polyrhythm"],
+      ["evidenceAll", "\uC804\uCCB4", "\u5168\u4F53", "All"],
       ["dpPracticeHandsSame", "\uAE38\uC774\uAC00 \uAC19\uC740 \uC591\uC190\uACC4\uB2E8", "\u9577\u3055\u304C\u540C\u3058\u4E21\u624B\u968E\u6BB5", "Equal-length both-hand stairs"],
       ["dpPracticeHandsDiff", "\uAE38\uC774\uAC00 \uB2E4\uB978 \uC591\uC190\uACC4\uB2E8", "\u9577\u3055\u304C\u9055\u3046\u4E21\u624B\u968E\u6BB5", "Unequal-length both-hand stairs"],
       ["dpPracticeHstairTwin", "\uC591\uC190\uACC4\uB2E8", "\u4E21\u624B\u968E\u6BB5", "Both-hand stairs"],
@@ -1286,7 +1293,11 @@ var init_rival = __esm({
       ["\uC67C\uB098\uC120", "\u5DE6\u87BA\u65CB", "Left Spiral"],
       ...Array.from({ length: 7 }, (_, i) => [`${i + 1}\uBC88\uD0A4`, `${i + 1}\u756A\u9375`, `Key ${i + 1}`]),
       ["\uBC16\u2192\uC548 \uACC4\uB2E8", "\u5916\u2192\u5185\u968E\u6BB5", "Inward Stairs"],
-      ["\uC548\u2192\uBC16 \uACC4\uB2E8", "\u5185\u2192\u5916\u968E\u6BB5", "Outward Stairs"]
+      ["\uC548\u2192\uBC16 \uACC4\uB2E8", "\u5185\u2192\u5916\u968E\u6BB5", "Outward Stairs"],
+      ["\uC7AD", "\u9023\u6253", "Jacks"],
+      ["\uC11E\uC778 \uACC4\uB2E8", "\u6DF7\u5408\u968E\u6BB5", "Mixed stairs"],
+      ["\uC11E\uC778 \uD2B8\uB9B4", "\u6DF7\u5408\u30C8\u30EA\u30EB", "Mixed trills"],
+      ["\uD3F4\uB9AC\uB9AC\uB4EC", "\u30DD\u30EA\u30EA\u30BA\u30E0", "Polyrhythm"]
     ];
     rivalAxisKeys = Object.fromEntries(axes.map(([ko], i) => [ko, `rival.axis.${i}`]));
     for (const [key2, ko, ja, en] of messages2) {
@@ -1315,17 +1326,104 @@ var init_i18n = __esm({
   }
 });
 
+// legacy/services/config.js
+var _IS_LOCAL_DEV, _devOrGist, REMOTE_MODE, _CARD_BUNDLE_LEGACY, _GIST_FLAT, CORE_GIST_RAW, DATA_BASE, SHELF_LIB_URL, NORM_TITLE_URL, ZASA_DATA_URL, AC_SONG_LIST_URL, TEXTAGE_META_URL, ANALYSIS_RENDER_URL, FEATURE_SCORES_URL, SP_FEATURE_SCORES_URL, SP_RATE_REF_URL, SP_ARRANGE_URL, SP_CPI_URL, SP_TIER12_URL, SP_FALLBACK_TIER_URL, SP11_TIER_URL, SP_OSR_URL, WEAKNESS_POPMEAN_URL, DBR_RECOMMEND_URL, SERIES_NAME_URL, OHSORRY_RENDER_URL, CALC_WEAKNESS_URL, REACH_NPS_URL, NPS_SECTIONS_URL, RECOMMEND_URL, DBCONN_URL, PATTERNS_URL, PATTERNS_URL_0810, PATTERNS_URL_REST, SUPABASE_KEY, TABS, DEV_DOCS_GIST_ID, DOCS_TREE, SERVICE_STATUS_URL, SERVICE_STATUS_CACHE_MS;
+var init_config = __esm({
+  "legacy/services/config.js"() {
+    _IS_LOCAL_DEV = typeof location !== "undefined" && ["localhost", "127.0.0.1"].indexOf(location.hostname) !== -1;
+    _devOrGist = (devPath, gistUrl) => _IS_LOCAL_DEV ? devPath : gistUrl;
+    REMOTE_MODE = typeof location !== "undefined" && new URLSearchParams(location.search).has("remote");
+    _CARD_BUNDLE_LEGACY = typeof __OHSORRY_LEGACY_GIST__ !== "undefined" && __OHSORRY_LEGACY_GIST__;
+    _GIST_FLAT = "https://gist.githubusercontent.com/OhSorry-DP/c3da608194c44f431abd2f1a7a4a9f5e/raw/";
+    CORE_GIST_RAW = _CARD_BUNDLE_LEGACY ? _GIST_FLAT : "https://data.iidx.in/lib/";
+    DATA_BASE = _CARD_BUNDLE_LEGACY ? _GIST_FLAT : "https://data.iidx.in/data/";
+    SHELF_LIB_URL = CORE_GIST_RAW + "ohsorryShelf.js";
+    NORM_TITLE_URL = CORE_GIST_RAW + "normTitle.js";
+    ZASA_DATA_URL = DATA_BASE + "zasa-data.json";
+    AC_SONG_LIST_URL = DATA_BASE + "acSongList.json";
+    TEXTAGE_META_URL = DATA_BASE + "textage-meta.json";
+    ANALYSIS_RENDER_URL = _devOrGist("./gist-modules/analysisRender.js", CORE_GIST_RAW + "analysisRender.js");
+    FEATURE_SCORES_URL = DATA_BASE + "feature-scores-slim.json";
+    SP_FEATURE_SCORES_URL = DATA_BASE + "sp-feature-scores-slim.json";
+    SP_RATE_REF_URL = DATA_BASE + "sp-rate-reference.json";
+    SP_ARRANGE_URL = DATA_BASE + "sp-arrange.json";
+    SP_CPI_URL = DATA_BASE + "cpi.json";
+    SP_TIER12_URL = DATA_BASE + "sp-tier-12.json";
+    SP_FALLBACK_TIER_URL = DATA_BASE + "sp-fallback-tier.json";
+    SP11_TIER_URL = DATA_BASE + "sp11-tier.json";
+    SP_OSR_URL = DATA_BASE + "sp-osr.json";
+    WEAKNESS_POPMEAN_URL = DATA_BASE + "weakness-popmean.json";
+    DBR_RECOMMEND_URL = DATA_BASE + "dbr-inf-recommend.json";
+    SERIES_NAME_URL = _CARD_BUNDLE_LEGACY ? "https://gist.githubusercontent.com/OhSorry-DP/30c3ba6f87df9847291c42ea216a8d2a/raw/series-name.json" : DATA_BASE + "series-name.json";
+    OHSORRY_RENDER_URL = CORE_GIST_RAW + "ohsorryRender.js";
+    CALC_WEAKNESS_URL = CORE_GIST_RAW + "calcWeakness.js";
+    REACH_NPS_URL = CORE_GIST_RAW + "reachNps.js";
+    NPS_SECTIONS_URL = CORE_GIST_RAW + "npsSections.js";
+    RECOMMEND_URL = _devOrGist("./_devlib/recommend.js", CORE_GIST_RAW + "recommend.js");
+    DBCONN_URL = _devOrGist("./_devlib/dbConn.js", CORE_GIST_RAW + "dbConn.js");
+    PATTERNS_URL = DATA_BASE + "patterns-dp-1112.json";
+    PATTERNS_URL_0810 = DATA_BASE + "patterns-dp-0810.json";
+    PATTERNS_URL_REST = DATA_BASE + "patterns-dp-rest.json";
+    SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImN2eHBlZWN4aWF3ZGRtcnpiZHZuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzg5ODMxMzQsImV4cCI6MjA5NDU1OTEzNH0.lWnnSsSIFFLs7NsJq5yI6fe9HPiT9yQ3Pj-8sgfGuxI";
+    TABS = {
+      howto: { label: "How To", path: "./pages/howto/howto.md", type: "md" },
+      users: { label: "User", type: "users" },
+      grid: { label: "Grid", type: "shelf" },
+      docs: { label: "Docs", type: "docs" },
+      link: { label: "Link", path: "./pages/link/link.md", type: "md" },
+      rating: {
+        ratingPath: DATA_BASE + "ohSorryRating.json",
+        noticeGistId: "469f7a7bfa0d25b6575e9ae4f808256a"
+      }
+    };
+    DEV_DOCS_GIST_ID = "ae7599c6f4dd69942ebf0b81e6e07019";
+    DOCS_TREE = [
+      { id: "rating", title: "\uB09C\uC774\uB3C4 \uCD94\uC815", type: "rating-table", tab: 1 },
+      { id: "reports", title: "\uC624\uC18C\uB9AC \uC7AC\uD3C9\uAC00 \uB9AC\uD3EC\uD2B8", type: "doc-list", kind: "report", tab: 2, gistId: TABS.rating.noticeGistId },
+      { id: "inflist", title: "zasa \uBBF8\uB4F1\uC7AC \uACE1 \uCD94\uC815 \uB9AC\uC2A4\uD2B8", type: "inf-shelf", tab: 3 },
+      { id: "spfallback", title: "SP12 5ch \uBBF8\uB4F1\uC7AC\uACE1", type: "sp-fallback", tab: 5 },
+      { id: "dev", title: "\uAC1C\uBC1C \uBB38\uC11C", type: "doc-list", kind: "doc", tab: 4, gistId: DEV_DOCS_GIST_ID, sidebar: true }
+    ];
+    SERVICE_STATUS_URL = _CARD_BUNDLE_LEGACY ? "https://gist.githubusercontent.com/OhSorry-DP/30c3ba6f87df9847291c42ea216a8d2a/raw/service-status.json" : DATA_BASE + "service-status.json";
+    SERVICE_STATUS_CACHE_MS = 5 * 60 * 1e3;
+  }
+});
+
 // legacy/shared/helpers.js
 function basicNorm(s) {
   return s.replace(/Æ/g, "A").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[\s　]+/g, "").replace(/[~∼〜～]/g, "~").replace(/[!！¡]/g, "!").replace(/[?？¿]/g, "?").replace(/[(（]/g, "(").replace(/[)）]/g, ")").replace(/["“”„‟〝〞〟]/g, "").replace(/[‘’‚‛`´ʼˈˊˋ]/g, "'").replace(/ƒ/g, "f").replace(/[Øø]/g, "0").replace(/æ/g, "ae").replace(/[əә]/g, "e").replace(/[Œœ]/g, "oe").replace(/ß/g, "ss").replace(/§/g, "ss").replace(/[Ии]/g, "n").replace(/[Аа]/g, "a").replace(/[Ее]/g, "e").replace(/[Кк]/g, "k").replace(/[Мм]/g, "m").replace(/[Оо]/g, "o").replace(/[Рр]/g, "p").replace(/[Сс]/g, "c").replace(/[Тт]/g, "t").replace(/[Хх]/g, "x").replace(/[Ττ]/g, "t").replace(/[Λλ]/g, "l").replace(/[Οο]/g, "o").replace(/[Εε]/g, "e").replace(/[Σσς]/g, "s").replace(/[Αα]/g, "a").replace(/[Ρρ]/g, "r").replace(/[Ηη]/g, "h").replace(/[Ιι]/g, "i").replace(/[Υυ]/g, "y").replace(/[Νν]/g, "n").replace(/[Μμ]/g, "m").replace(/[Χχ]/g, "x").replace(/[ꓘꞰ꟰Ƙƙʞ]/g, "k").replace(/[…・･.]/g, "").replace(/[—–‐‑−]/g, "-").replace(/[♠-♯]/g, "").replace(/[†‡]/g, "").replace(/[←-↓]/g, "").replace(/[※⁂]/g, "").replace(/[★☆]/g, "").replace(/[∫∮∂∇∈∞]/g, "").normalize("NFKC");
 }
+function fifoCached(map, key2, compute) {
+  if (map.has(key2)) return map.get(key2);
+  const value = compute();
+  if (map.size >= 8192) map.delete(map.keys().next().value);
+  map.set(key2, value);
+  return value;
+}
+function wrapNormFunction(original) {
+  if (typeof original !== "function") return original;
+  const existing = normWrapperByFunction.get(original);
+  if (existing) return existing;
+  const cache = /* @__PURE__ */ new Map();
+  const wrapped = function(...args) {
+    if (typeof args[0] !== "string") return Reflect.apply(original, this, args);
+    return fifoCached(cache, args[0], () => Reflect.apply(original, this, args));
+  };
+  normWrapperByFunction.set(original, wrapped);
+  normWrapperByFunction.set(wrapped, wrapped);
+  return wrapped;
+}
 function normTitle(s) {
+  if (typeof s === "string") return fifoCached(normTitleCache, s, () => normalizeTitle(s));
+  return normalizeTitle(s);
+}
+function normalizeTitle(s) {
   let raw = String(s == null ? "" : s);
   if (Object.prototype.hasOwnProperty.call(TITLE_ALIASES, raw)) raw = TITLE_ALIASES[raw];
   if (Object.prototype.hasOwnProperty.call(NORM_OVERRIDES, raw)) return NORM_OVERRIDES[raw];
   return basicNorm(raw);
 }
-var TITLE_ALIASES, NORM_OVERRIDES;
+var TITLE_ALIASES, NORM_OVERRIDES, normTitleCache, normWrapperByFunction;
 var init_helpers = __esm({
   "legacy/shared/helpers.js"() {
     TITLE_ALIASES = {
@@ -1356,6 +1454,8 @@ var init_helpers = __esm({
       "take me higher": "takemehigher2"
       // vs 'Take Me Higher'
     };
+    normTitleCache = /* @__PURE__ */ new Map();
+    normWrapperByFunction = /* @__PURE__ */ new WeakMap();
   }
 });
 
@@ -1415,10 +1515,12 @@ function chartArrangeUrl(iidxId) {
   const id = String(iidxId || "").replace(/-/g, "").toUpperCase().trim();
   return DATA_CDN_URL + "arrange/" + encodeURIComponent(id) + ".json";
 }
-var DATA_CDN_URL, CDN_TIMEOUT_MS, USER_DATA_TIMEOUT_MS, REMOTE_TIMEOUT_MS, ARRANGE_TIMEOUT_MS, REMOTE_MODE2, REMOTE_PROFILE_URL, IIDX_CONTRACT_ORIGIN, IIDX_CONTRACT_MISMATCH_CODE, IIDX_APP_UNAVAILABLE_CODE, IIDX_FEATURES, IIDX_COMMAND_FEATURES, ANALYSIS_RENDER_DEV_PATH, ANALYSIS_RENDER_PROD_URL, SONGS_URL, TEXTAGE_META_URL2, TEXTAGE_META_1112_URL, RATING_DATA_SLIM_URL, RATING_DATA_URL, NORM_TITLE_URL2, RECOMMEND_URL2, SP_CLEAR_STAR_URL, SP_CLEAR_MAP_URL, RECOMMEND_SP_ORIGIN_V1_URL, PATTERNS_0810_URL, PATTERNS_REST_URL, CALC_WEAKNESS_URL2, REACH_NPS_URL2, PATTERNS_1112_URL, SERIES_NAME_URL2, ZASA_DATA_URL2, ERETER_DATA_URL, DBR_RECOMMEND_URL2, RATE_REF_URL, WEAKNESS_POPMEAN_URL2, FEATURE_SCORES_URL2, SP_FEATURE_SCORES_URL2, SP_ARRANGE_URL2, SP_CPI_URL2, SP11_TIER_URL2, SP_TIER12_URL2, SP_OSR_URL2, SP_RATE_REF_URL2, USERS_LIST_FULL_URL, SERVICE_STATUS_URL2;
-var init_config = __esm({
+var DATA_CDN_URL, OH_SORRY_SHELF_LIB_URL, SP_FALLBACK_TIER_URL2, CDN_TIMEOUT_MS, USER_DATA_TIMEOUT_MS, REMOTE_TIMEOUT_MS, ARRANGE_TIMEOUT_MS, REMOTE_MODE2, REMOTE_PROFILE_URL, IIDX_CONTRACT_ORIGIN, IIDX_CONTRACT_MISMATCH_CODE, IIDX_APP_UNAVAILABLE_CODE, IIDX_FEATURES, IIDX_COMMAND_FEATURES, ANALYSIS_RENDER_DEV_PATH, ANALYSIS_RENDER_PROD_URL, SONGS_URL, TEXTAGE_META_URL2, TEXTAGE_META_1112_URL, RATING_DATA_SLIM_URL, RATING_DATA_URL, NORM_TITLE_URL2, RECOMMEND_URL2, SP_CLEAR_STAR_URL, SP_CLEAR_MAP_URL, RECOMMEND_SP_ORIGIN_V1_URL, PATTERNS_0810_URL, PATTERNS_REST_URL, CALC_WEAKNESS_URL2, REACH_NPS_URL2, PATTERNS_1112_URL, SERIES_NAME_URL2, ZASA_DATA_URL2, ERETER_DATA_URL, DBR_RECOMMEND_URL2, RATE_REF_URL, WEAKNESS_POPMEAN_URL2, FEATURE_SCORES_URL2, SP_FEATURE_SCORES_URL2, SP_ARRANGE_URL2, SP_CPI_URL2, SP11_TIER_URL2, SP_TIER12_URL2, SP_OSR_URL2, SP_RATE_REF_URL2, USERS_LIST_FULL_URL, SERVICE_STATUS_URL2;
+var init_config2 = __esm({
   "services/config.js"() {
     DATA_CDN_URL = "https://data.iidx.in/";
+    OH_SORRY_SHELF_LIB_URL = DATA_CDN_URL + "lib/ohsorryShelf.js";
+    SP_FALLBACK_TIER_URL2 = DATA_CDN_URL + "data/sp-fallback-tier.json";
     CDN_TIMEOUT_MS = 2500;
     USER_DATA_TIMEOUT_MS = 3e4;
     REMOTE_TIMEOUT_MS = 1e4;
@@ -1485,21 +1587,6 @@ var init_config = __esm({
     SP_RATE_REF_URL2 = DATA_CDN_URL + "data/sp-rate-reference.json";
     USERS_LIST_FULL_URL = DATA_CDN_URL + "users-list.json";
     SERVICE_STATUS_URL2 = DATA_CDN_URL + "data/service-status.json";
-  }
-});
-
-// services/live-fresh.js
-function normalizeLiveId(id) {
-  return String(id || "").replace(/-/g, "").toUpperCase().trim();
-}
-function liveFetchInit(kind, iidxId, now = Date.now()) {
-  const fresh = (freshUntil.get(`${kind}:${normalizeLiveId(iidxId)}`) || 0) > now;
-  return { suffix: fresh ? "?fresh=1" : "", cache: fresh ? "no-store" : "no-cache" };
-}
-var freshUntil;
-var init_live_fresh = __esm({
-  "services/live-fresh.js"() {
-    freshUntil = /* @__PURE__ */ new Map();
   }
 });
 
@@ -1595,7 +1682,7 @@ function userForUrl(url) {
     const basePath = base.pathname.endsWith("/") ? base.pathname : base.pathname + "/";
     if (!parsed.pathname.startsWith(basePath)) return null;
     const path = parsed.pathname.slice(basePath.length);
-    if (/^uslice\/[^/]+-(?:r|h|vec)-/i.test(path) || /^phys\/user-sp\//.test(path) || /^pending\//.test(path) || /^service-status\.json$/.test(path) || /^api\//.test(path))
+    if (/^phys\/user-sp\//.test(path) || /^pending\//.test(path) || /^service-status\.json$/.test(path) || /^api\//.test(path))
       return null;
     for (const pattern of USER_PATHS) {
       const match = pattern.exec(path);
@@ -1610,13 +1697,20 @@ function isUserUrl(url, userId) {
   return captured !== null && userId != null && groupId(captured) === groupId(userId) ? groupId(captured) : null;
 }
 function isSharedAssetUrl(url) {
-  if (CACHE_URLS.has(url)) return true;
   try {
-    const base = new URL(DATA_CDN_URL), parsed = new URL(url);
+    const parsed = new URL(url, DATA_CDN_URL);
+    if (parsed.search || parsed.hash) return false;
+    if (CACHE_URLS.has(url)) return true;
+    const gistMeta = /^\/gists\/([a-f0-9]{32})$/.exec(parsed.pathname);
+    if (gistMeta && DOC_GIST_IDS.has(gistMeta[1]) && parsed.origin === "https://api.github.com") return true;
+    if (parsed.origin === "https://gist.githubusercontent.com" && new RegExp(`^/[A-Za-z0-9-]+/(?:${[...DOC_GIST_IDS].join("|")})/raw/(?:[a-f0-9]{40}/)?[A-Za-z0-9._-]+$`).test(parsed.pathname)) return true;
+    if (url === INF_RELEASE_API) return true;
+    const base = new URL(DATA_CDN_URL), cdnUrl = new URL(url);
     const basePath = base.pathname.endsWith("/") ? base.pathname : base.pathname + "/";
-    if (parsed.origin !== base.origin || parsed.search || parsed.hash || !parsed.pathname.startsWith(basePath)) return false;
-    const path = parsed.pathname.slice(basePath.length);
-    return /^data\/song-meta-(?:0|[1-9][0-9]*)\.json$/.test(path) || /^data\/song-features-(?:dp|sp)-(?:[0-9a-f]{2})+\.json$/.test(path) || /^data\/song-patterns-dp-(?:[0-9a-f]{2})+\.json$/.test(path) || /^data\/recs-phys-phys-line-v2-[0-9a-f]{64}-(?:1112|rest)\.json$/.test(path) || /^data\/recs-phys-phys-line-v3-[0-9a-f]{64}-(?:1112|rest)\.json$/.test(path) || /^data\/recs-phys-phys-line-sp-v1-[0-9a-f]{64}-(?:1112|rest)\.json$/.test(path) || url === SHELF_LIB_URL2;
+    if (cdnUrl.origin !== base.origin || cdnUrl.search || cdnUrl.hash || !cdnUrl.pathname.startsWith(basePath)) return false;
+    const path = cdnUrl.pathname.slice(basePath.length);
+    if (/^data\/recs-phys-phys-line-v4-[a-f0-9]{64}-(?:1112|rest)\.json$/.test(path)) return true;
+    return /^data\/song-meta-(?:0|[1-9][0-9]*)\.json$/.test(path) || /^dist\/(?:dp|sp)\/[1-9][0-9]*-[0-4]\.json$/.test(path) || /^ranking\/[1-9][0-9]*-[0-4]\.json$/.test(path) || /^chart-graph\/[a-z0-9_]+\.json$/.test(path) || /^chart-graph\/[a-z0-9_]+\.(?:sp|dp)_(?:beg|nor|hyp|ano|leg)\.runs\.json$/.test(path) || /^chart-notes\/[a-z0-9_]+\.(?:sp|dp)_(?:beg|nor|hyp|ano|leg)\.json$/.test(path) || /^data\/song-features-(?:dp|sp)-(?:[0-9a-f]{2})+\.json$/.test(path) || /^data\/song-patterns-dp-(?:[0-9a-f]{2})+\.json$/.test(path) || /^data\/recs-phys-phys-line-v2-[0-9a-f]{64}-(?:1112|rest)\.json$/.test(path) || /^data\/recs-phys-phys-line-v3-[0-9a-f]{64}-(?:1112|rest)\.json$/.test(path) || /^data\/recs-phys-phys-line-sp-v1-[0-9a-f]{64}-(?:1112|rest)\.json$/.test(path) || url === SHELF_LIB_URL2;
   } catch {
     return false;
   }
@@ -1640,7 +1734,46 @@ function validUserRecord(url, value) {
   const id = userForUrl(url);
   return !!id && !!value?.userId && groupId(value.userId) === id;
 }
+function supportsAbsence(url) {
+  return /\/(?:dist\/(?:dp|sp)\/[1-9][0-9]*-[0-4]|ranking\/[1-9][0-9]*-[0-4]|chart-notes\/[a-z0-9_]+\.(?:sp|dp)_(?:beg|nor|hyp|ano|leg)|dbr\/[A-Z0-9]+)\.json$/.test(url);
+}
 function validateDynamicAsset(url, value) {
+  const path = (() => {
+    try {
+      return new URL(url).pathname;
+    } catch {
+      return "";
+    }
+  })();
+  if (/\/dist\/(?:dp|sp)\/[1-9][0-9]*-[0-4]\.json$/.test(path)) {
+    if (!value || value.v !== 1 || !Array.isArray(value.samples)) throw new Error("dist \uD615\uC2DD \uC624\uB958");
+    return;
+  }
+  if (/\/ranking\/[1-9][0-9]*-[0-4]\.json$/.test(path)) {
+    if (!Array.isArray(value)) throw new Error("ranking \uD615\uC2DD \uC624\uB958");
+    return;
+  }
+  const graphPath = /\/chart-graph\/([a-z0-9_]+)\.json$/.exec(path);
+  if (graphPath) {
+    if (!value || value.v !== 1 || value.songId !== graphPath[1] || value.binSec !== 1 || !value.charts || typeof value.charts !== "object" || Array.isArray(value.charts)) throw new Error("chart-graph \uD615\uC2DD \uC624\uB958");
+    for (const [key2, chart] of Object.entries(value.charts)) {
+      if (!/^(?:SP|DP)_(?:BEG|NOR|HYP|ANO|LEG|BEG_OLD)$/.test(key2) || !chart || typeof chart !== "object" || !Number.isFinite(chart.end) || chart.end <= 0 || !Number.isFinite(chart.mainBpm) || chart.mainBpm <= 0 || !Number.isSafeInteger(chart.total) || chart.total < 0 || !Array.isArray(chart.notes) || !Array.isArray(chart.scratch) || chart.notes.length !== chart.scratch.length || chart.notes.length !== Math.floor(chart.end) + 1 || !chart.notes.every(Number.isSafeInteger) || !chart.scratch.every(Number.isSafeInteger) || chart.notes.reduce((sum, n) => sum + n, 0) !== chart.total || !Array.isArray(chart.bpmSegments) || !chart.bpmSegments.length)
+        throw new Error("chart-graph chart \uD615\uC2DD \uC624\uB958");
+    }
+    return;
+  }
+  const runsPath = /\/chart-graph\/([a-z0-9_]+)\.(sp|dp)_(beg|nor|hyp|ano|leg)\.runs\.json$/.exec(path);
+  if (runsPath) {
+    const chart = `${runsPath[2].toUpperCase()}_${runsPath[3].toUpperCase()}`;
+    if (!value || value.songId !== runsPath[1] || value.chart !== chart || !["ready", "unavailable"].includes(value.status) || !Number.isFinite(value.end) || typeof value.chartSHA256 !== "string" || !/^[a-f0-9]{64}$/.test(value.chartSHA256) || !Array.isArray(value.runs)) throw new Error("chart runs \uD615\uC2DD \uC624\uB958");
+    return;
+  }
+  const notesPath = /\/chart-notes\/([a-z0-9_]+)\.(sp|dp)_(beg|nor|hyp|ano|leg)\.json$/.exec(path);
+  if (notesPath) {
+    const chart = `${notesPath[2].toUpperCase()}_${notesPath[3].toUpperCase()}`;
+    if (!value || value.v !== 1 || value.songId !== notesPath[1] || value.chart !== chart || !Number.isSafeInteger(value.total) || value.total < 0 || !value.timing || typeof value.timing !== "object" || !Array.isArray(value.notes) || value.notes.length !== value.total || !value.notes.every((note, index) => Array.isArray(note) && note.length === 4 && Number.isFinite(note[0]) && note[0] >= 0 && (note[1] === 1 || note[1] === 2) && Number.isInteger(note[2]) && note[2] >= 0 && note[2] <= 7 && Number.isInteger(note[3]) && note[3] >= 0 && note[3] <= 2 && (index === 0 || note[0] >= value.notes[index - 1][0]) && (!notesPath[2].startsWith("sp") || note[1] === 1))) throw new Error("chart-notes \uD615\uC2DD \uC624\uB958");
+    return;
+  }
   if (url === SHELF_LIB_URL2) {
     const doc = value;
     if (!doc || doc.schemaVersion !== 1 || !Number.isSafeInteger(doc.revision) || doc.revision < 0 || typeof doc.updatedAt !== "string" || Number.isNaN(Date.parse(doc.updatedAt)) || !doc.overrides || typeof doc.overrides !== "object" || Array.isArray(doc.overrides))
@@ -1711,7 +1844,10 @@ function supersedeAssetCandidates({ userId = null, urls = [] } = {}) {
         if (!targets.includes(url)) nextGeneration(url);
         hit = true;
         const c = visit.candidates.get(url);
-        if (c) c.state = "error";
+        if (c) {
+          c.state = "error";
+          if (!selected.length && (userId == null || userId === "")) visit.fullySuperseded.add(c);
+        }
       }
     if (hit || !selected.length && (userId == null || userId === "")) {
       visit.batchToken++;
@@ -1790,36 +1926,43 @@ function operation(method, url, value) {
 function bytes(body) {
   return new TextEncoder().encode(body).byteLength;
 }
-function trimUsers(records, ops, protectedIds) {
-  const map = new Map(records);
-  const changedUsers = new Set(
-    ops.filter((op) => op.type === "put" && validUserRecord(op.url, op.value)).map((op) => groupId(op.value.userId))
-  );
-  for (const op of ops) op.type === "delete" ? map.delete(op.url) : map.set(op.url, op.value);
-  const users = /* @__PURE__ */ new Map();
-  for (const [url, value] of map)
-    if (validUserRecord(url, value) && typeof value.body === "string") {
-      const u = users.get(value.userId) || { bytes: 0, usedAt: -Infinity, urls: [] };
-      u.bytes += bytes(value.body);
-      u.usedAt = Math.max(u.usedAt, Number(value.usedAt) || 0);
-      u.urls.push(url);
-      users.set(value.userId, u);
+function assetKind(url, value) {
+  if (url === LEDGER_KEY) return null;
+  if (validUserRecord(url, value)) return "user";
+  if (!isSharedAssetUrl(url)) return null;
+  const fixed = CACHE_URLS.has(url) || url === SHELF_LIB_URL2 || url === INF_RELEASE_API || /^https:\/\/api\.github\.com\/gists\//.test(url);
+  return fixed ? "shared-fixed" : "shared-variable";
+}
+function validLedger(ledger) {
+  if (!ledger || ledger.version !== 1 || !ledger.entries || typeof ledger.entries !== "object" || Array.isArray(ledger.entries)) return false;
+  for (const [url, entry] of Object.entries(ledger.entries)) {
+    if (url === LEDGER_KEY || !entry || !["user", "shared-variable", "shared-fixed"].includes(entry.kind) || !Number.isSafeInteger(entry.bytes) || entry.bytes < 0 || !Number.isFinite(entry.usedAt)) return false;
+    if (entry.kind === "user") {
+      if (!validLedgerUserKey(url) || typeof entry.userId !== "string" || !entry.userId || entry.userId !== groupId(entry.userId) || !validUserRecord(url, { userId: entry.userId, body: "" })) return false;
+    } else {
+      if (Object.hasOwn(entry, "userId") || !isSharedAssetUrl(url)) return false;
+      const expected = assetKind(url, { body: "", usedAt: entry.usedAt }) || null;
+      if (entry.kind !== expected) return false;
     }
-  for (const [id, user] of users)
-    if (user.bytes > MAX_USER_BYTES && (protectedIds.includes(id) || changedUsers.has(id)))
-      return null;
-  const evict = [];
-  const over = () => users.size > MAX_USER_COUNT || [...users.values()].reduce((n, u) => n + u.bytes, 0) > MAX_USER_BYTES;
-  while (over()) {
-    const candidate = [...users].filter(([id]) => !protectedIds.includes(id)).sort((a, b) => a[1].usedAt - b[1].usedAt || a[0].localeCompare(b[0]))[0];
-    if (!candidate) return null;
-    for (const url of candidate[1].urls) {
-      evict.push(url);
-      map.delete(url);
-    }
-    users.delete(candidate[0]);
   }
-  return { map, evict };
+  return true;
+}
+function validLedgerUserKey(url) {
+  return !!recommendationIdentity(url) || !!userForUrl(url);
+}
+function buildLedger(records) {
+  const entries = {};
+  for (const [url, value] of records) {
+    const kind = assetKind(url, value);
+    if (!kind || typeof value?.body !== "string" || !Number.isFinite(value.usedAt)) continue;
+    entries[url] = {
+      kind,
+      bytes: bytes(value.body),
+      usedAt: value.usedAt,
+      ...kind === "user" ? { userId: groupId(value.userId) } : {}
+    };
+  }
+  return { version: 1, entries };
 }
 function defaultStore() {
   try {
@@ -1841,23 +1984,26 @@ async function decodedResponseBody(response, decodeBody) {
 }
 async function cleanupAssets(store, now = Date.now) {
   try {
-    for (const url of await store.keys()) {
-      const saved = await store.get(url);
-      if (validUserRecord(url, saved)) {
-        if (!protectedUsers.has(groupId(saved.userId)) && (!Number.isFinite(saved.usedAt) || now() - saved.usedAt > UNUSED_MS))
-          await store.delete(url);
-        continue;
-      }
-      if (!isSharedAssetUrl(url) || !saved || !Number.isFinite(saved.usedAt) || now() - saved.usedAt > UNUSED_MS)
-        await store.delete(url);
+    if (store === indexedDbStore) {
+      await store.batch([], { protectedUsers: [...protectedUsers.keys()], now: now(), appMode: isIidxApp(), reconcile: true, cleanupInvalid: true });
+      return;
     }
+    const ops = [];
+    for (const url of await store.keys()) {
+      if (url === LEDGER_KEY) continue;
+      const saved = await store.get(url);
+      if (!assetKind(url, saved) || typeof saved?.body !== "string" || !Number.isFinite(saved.usedAt)) ops.push({ type: "delete", url });
+    }
+    if (typeof store.batch === "function") await store.batch(ops, { protectedUsers: [...protectedUsers.keys()], now: now(), appMode: isIidxApp(), reconcile: true });
+    else for (const op of ops) await store.delete(op.url);
   } catch {
   }
 }
 function recordDependency(visit, url, options, body, etag, source, id, reusable = true) {
-  if (typeof url === "string" && url.startsWith(RECOMMENDATION_PREFIX)) return;
+  if (typeof url === "string" && url.startsWith(RECOMMENDATION_PREFIX) || isSummaryShard(url) && !validSummaryDate(options.summaryDate)) return;
   if (!visitLive(visit) || visit.committedUrls.has(url)) return;
-  const saved = { body, etag };
+  const saved = { body, etag, ...options.summaryDate !== void 0 ? { summaryDate: options.summaryDate } : {} };
+  const dependencyKeys = dependencyKeysFor(url, options);
   if (!visit.urls.has(url))
     visit.urls.set(url, {
       saved,
@@ -1865,8 +2011,14 @@ function recordDependency(visit, url, options, body, etag, source, id, reusable 
       startedGeneration: generation(url),
       assetGeneration: activeGeneration,
       source,
-      userId: id
+      userId: id,
+      dependencyKeys,
+      summaryDate: options.summaryDate
     });
+  else {
+    const dependency = visit.urls.get(url);
+    dependency.dependencyKeys = [.../* @__PURE__ */ new Set([...dependency.dependencyKeys || [], ...dependencyKeys])];
+  }
   if (!snapshots.get(visit.id).has(url)) snapshots.get(visit.id).set(url, { ...saved });
   if (reusable && isSharedAssetUrl(url) && !url.includes("/lib/")) {
     const selected = snapshots.get(visit.id).get(url), dependency = visit.urls.get(url);
@@ -1882,6 +2034,31 @@ function recordDependency(visit, url, options, body, etag, source, id, reusable 
     }
   }
 }
+function dependencyKeysFor(url, options = {}) {
+  const keys = [];
+  const user = /^https:\/\/data\.iidx\.in\/(?:user|hist)\/([A-Za-z0-9]+)\.json$/.exec(url) || /^https:\/\/data\.iidx\.in\/uslice\/([A-Za-z0-9]+)(?:\.json|-(?:r|h)-(?:dp|sp)-(?:0[0-9]|1[0-5])\.json)$/.exec(url);
+  if (user) keys.push(`user:${groupId(user[1])}`);
+  const dbr = /^https:\/\/data\.iidx\.in\/dbr\/([A-Z0-9]+)\.json$/.exec(url);
+  if (dbr) keys.push(`dbr:${dbr[1]}`);
+  const recommendation = recommendationIdentity(url);
+  if (recommendation) keys.push(`user:${recommendation.userId}`);
+  if (!keys.length) keys.push(`url:${url}`);
+  for (const key2 of Array.isArray(options.dependencyKeys) ? options.dependencyKeys : []) if (typeof key2 === "string" && key2) keys.push(key2);
+  return [...new Set(keys)];
+}
+function validSummaryDate(value) {
+  return typeof value === "number" ? Number.isFinite(value) : typeof value === "string" && Number.isFinite(Date.parse(value));
+}
+function sameSummaryDate(a, b) {
+  if (typeof a !== typeof b || !validSummaryDate(a) || !validSummaryDate(b)) return false;
+  return typeof a === "number" ? a === b : Date.parse(a) === Date.parse(b);
+}
+function isSummaryShard(url) {
+  return /\/uslice\/[^/]+-(?:r|h)-(?:dp|sp)-(?:0[0-9]|1[0-5])\.json$/.test(url);
+}
+function shardIdentity(url) {
+  return /^(.*\/uslice\/)([A-Za-z0-9]+)-(r|h)-(dp|sp)-(0[0-9]|1[0-5])\.json$/.exec(url);
+}
 function errorObject(value) {
   return value instanceof Error ? value : new Error(String(value));
 }
@@ -1889,6 +2066,42 @@ function startCandidate(visit, url, dependency) {
   if (!visitLive(visit) || visit.committedUrls.has(url)) return;
   const existing = visit.candidates.get(url);
   if (existing && existing.state !== "waiting") return;
+  const shard = shardIdentity(url);
+  let candidateDate = dependency.summaryDate;
+  if (shard) {
+    const summaryUrl = `${shard[1]}${shard[2]}.json`, summary = visit.urls.get(summaryUrl);
+    if (summary?.source === "saved") {
+      const committedSummary = visit.committedUrls.has(summaryUrl) ? snapshots.get(visit.id)?.get(summaryUrl) : null;
+      const summaryCandidate = visit.candidates.get(summaryUrl) || (committedSummary ? { state: "put", body: committedSummary.body } : null);
+      if (!summaryCandidate || summaryCandidate.state === "waiting" || summaryCandidate.state === "running") {
+        if (!existing) visit.candidates.set(url, { state: "waiting", startedGeneration: dependency.startedGeneration, protectedUser: null });
+        if (!summaryCandidate) startCandidate(visit, summaryUrl, summary);
+        return;
+      }
+      if (summaryCandidate.state === "error" || summaryCandidate.state === "delete") {
+        if (summaryCandidate.state === "delete") {
+          summaryCandidate.state = "error";
+          summaryCandidate.error = new Error("uslice \uC694\uC57D\uC744 \uCC3E\uC744 \uC218 \uC5C6\uC74C");
+        }
+        if (existing) existing.state = "unchanged";
+        return;
+      }
+      try {
+        const data = JSON.parse(summaryCandidate.state === "put" ? summaryCandidate.body : summary.saved.body);
+        if (!validSummaryDate(data.date) || !Array.isArray(data.shards?.[shard[3]]?.[shard[4]])) throw new Error("uslice \uC694\uC57D \uB0A0\uC9DC \uB610\uB294 \uC870\uAC01 \uBAA9\uB85D \uC624\uB958");
+        candidateDate = data.date;
+        if (!data.shards[shard[3]][shard[4]].includes(Number(shard[5]))) {
+          if (existing) existing.state = "unchanged";
+          return;
+        }
+      } catch (error) {
+        summaryCandidate.state = "error";
+        summaryCandidate.error = errorObject(error);
+        if (existing) existing.state = "unchanged";
+        return;
+      }
+    }
+  }
   const candidate = existing || {
     state: "running",
     body: null,
@@ -1898,24 +2111,48 @@ function startCandidate(visit, url, dependency) {
     protectedUser: dependency.userId
   };
   candidate.state = "running";
+  candidate.summaryDate = candidateDate;
   if (!existing) visit.candidates.set(url, candidate);
   if (candidate.protectedUser) protect(candidate.protectedUser);
   (async () => {
     const startedGeneration = generation(url);
+    const controller = dependency.options.candidateTimeoutMs ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), dependency.options.candidateTimeoutMs) : null;
     try {
-      const { fetchImpl, now, error, validate, decodeBody, json } = dependency.options;
-      const response = await fetchImpl(url, {
+      const { fetchImpl, now, error, validate, decodeBody, json, absence } = dependency.options;
+      const response = await (dependency.options.candidateFetchImpl || fetchImpl)(url, {
         cache: "no-cache",
-        headers: { "if-none-match": dependency.saved.etag || "" }
+        ...typeof dependency.saved.body === "string" ? { headers: { "if-none-match": dependency.saved.etag || "" } } : {},
+        ...controller ? { signal: controller.signal } : {}
       });
       if (startedGeneration !== candidate.startedGeneration || generation(url) !== startedGeneration) {
         candidate.state = "error";
         candidate.error = new Error("Stale asset request");
-      } else if (response.status === 304) candidate.state = "unchanged";
-      else if (response.status === 404) {
+      } else if (response.status === 304) {
+        if (typeof dependency.saved.body !== "string") throw new Error("\uC800\uC7A5\uB41C \uC870\uAC01 \uC5C6\uC774 304 \uC751\uB2F5");
+        if (isSummaryShard(url) && !sameSummaryDate(candidateDate, dependency.summaryDate)) {
+          candidate.state = "put";
+          candidate.body = dependency.saved.body;
+          candidate.etag = dependency.saved.etag;
+        } else candidate.state = "unchanged";
+      } else if (response.status === 404) {
         if (dependency.userId && pendingUsers.has(dependency.userId)) {
           candidate.state = "error";
           candidate.error = error(404);
+        } else if (!shard && [...visit.urls.keys()].some((key2) => {
+          const identity = shardIdentity(key2);
+          return identity && `${identity[1]}${identity[2]}.json` === url;
+        })) {
+          candidate.state = "error";
+          candidate.error = error(404);
+        } else if (dependency.userId && isSummaryShard(url)) {
+          candidate.state = "error";
+          candidate.error = error(404);
+        } else if (absence === "not-found" && supportsAbsence(url)) {
+          candidate.state = "put";
+          candidate.body = "";
+          candidate.etag = null;
+          candidate.absent = "not-found";
         } else if (isPermanentArrangeUrl(url, dependency.options.userId)) {
           const old = JSON.parse(dependency.saved.body);
           candidate.state = Array.isArray(old?.rows) && old.rows.length === 0 ? "unchanged" : "put";
@@ -1926,8 +2163,9 @@ function startCandidate(visit, url, dependency) {
       } else if (response.status === 200) {
         const body = await decodedResponseBody(response, decodeBody), value = json ? JSON.parse(body) : body;
         if (validate) validate(value);
+        if (json) validateDynamicAsset(url, value);
         candidate.etag = response.headers?.get?.("etag") || null;
-        if (body === dependency.saved.body) candidate.state = "unchanged";
+        if (body === dependency.saved.body && (!isSummaryShard(url) || sameSummaryDate(candidateDate, dependency.summaryDate))) candidate.state = "unchanged";
         else {
           candidate.state = "put";
           candidate.body = body;
@@ -1945,9 +2183,17 @@ function startCandidate(visit, url, dependency) {
         candidate.error = new Error("Stale asset request");
       }
     }
+    if (timer !== null) clearTimeout(timer);
     if (candidate.protectedUser) {
       unprotect(candidate.protectedUser);
       candidate.protectedUser = null;
+    }
+    if (!shard) {
+      for (const [shardUrl, shardDependency] of visit.urls) {
+        const identity = shardIdentity(shardUrl);
+        if (identity && `${identity[1]}${identity[2]}.json` === url && visit.candidates.get(shardUrl)?.state === "waiting")
+          startCandidate(visit, shardUrl, shardDependency);
+      }
     }
     notify(visit.id);
   })();
@@ -1965,11 +2211,18 @@ async function load(url, options = {}) {
           url,
           kind: options.json ? "json" : "text",
           visitId: snapshot2.visitId,
-          generation: snapshot2.generation
+          generation: snapshot2.generation,
+          summaryDate: options.summaryDate
         })).then((result) => {
           if (!result || typeof result.body !== "string" || result.etag !== null && typeof result.etag !== "string")
             throw new TypeError("Invalid broker asset entry");
-          if (!snapshot2.entries.has(url)) snapshot2.entries.set(url, { body: result.body, etag: result.etag });
+          if (isSummaryShard(url) && !sameSummaryDate(result.summaryDate, options.summaryDate)) throw new TypeError("Broker summaryDate mismatch");
+          if (!snapshot2.entries.has(url)) snapshot2.entries.set(url, {
+            body: result.body,
+            etag: result.etag,
+            ...result.absent ? { absent: result.absent } : {},
+            ...result.summaryDate !== void 0 ? { summaryDate: result.summaryDate } : {}
+          });
           return snapshot2.entries.get(url);
         });
         pending.set(url, request);
@@ -1977,6 +2230,8 @@ async function load(url, options = {}) {
       }
       entry = await request;
     }
+    if (isSummaryShard(url) && !sameSummaryDate(entry.summaryDate, options.summaryDate)) throw error(404);
+    if (entry.absent === "not-found") throw error(404);
     const value2 = options.json ? JSON.parse(entry.body) : entry.body;
     if (options.validate) options.validate(value2);
     return value2;
@@ -2007,6 +2262,21 @@ async function load(url, options = {}) {
       return false;
     }
   })();
+  if (isSummaryShard(url) && visitLive(visit)) {
+    const previous = visit.urls.get(url);
+    if (previous && !sameSummaryDate(previous.summaryDate, options.summaryDate)) {
+      nextGeneration(url);
+      visit.urls.delete(url);
+      const candidate = visit.candidates.get(url);
+      if (candidate?.protectedUser) {
+        unprotect(candidate.protectedUser);
+        candidate.protectedUser = null;
+      }
+      visit.candidates.delete(url);
+      visit.committedUrls.delete(url);
+      snapshots.get(visit.id)?.delete(url);
+    }
+  }
   const parse = (body) => {
     const value2 = json ? JSON.parse(body) : body;
     if (validate) validate(value2);
@@ -2023,7 +2293,21 @@ async function load(url, options = {}) {
       recordDependency(
         visit,
         url,
-        { store, fetchImpl, now, error, validate, decodeBody, json, userId },
+        {
+          store,
+          fetchImpl,
+          now,
+          error,
+          validate,
+          decodeBody,
+          json,
+          userId,
+          dependencyKeys: [...new Set(options.dependencyKeys || [])],
+          summaryDate: options.summaryDate,
+          absence: options.absence,
+          candidateTimeoutMs: options.candidateTimeoutMs,
+          candidateFetchImpl: options.candidateFetchImpl
+        },
         body,
         etag2,
         kind,
@@ -2035,6 +2319,7 @@ async function load(url, options = {}) {
   if (snapshot) {
     const entry = snapshot.entries?.get(url);
     if (!entry) throw error(404);
+    if (entry.absent === "not-found") throw error(404);
     return parse(entry.body);
   }
   const appMode = isIidxApp();
@@ -2079,12 +2364,26 @@ async function load(url, options = {}) {
       source("network", body2, null, true);
       return value3;
     }
+    if (response.status === 404 && !fresh && options.absence === "not-found" && (!isSummaryShard(url) || validSummaryDate(options.summaryDate)) && supportsAbsence(url) && !(userId && pendingUsers.has(groupId(userId)))) {
+      const absentRecord = { body: "", etag: null, savedAt: now(), usedAt: now(), absent: "not-found", ...id ? { userId: id } : {} };
+      if (!readFailed && (shared || id) && (!isSummaryShard(url) || validSummaryDate(options.summaryDate))) await persistValue(url, started2, store, absentRecord, id, appMode);
+      source("network", "", null, true);
+      if (visitLive(visit)) snapshots.get(visit.id).set(url, { ...absentRecord });
+      throw error(404);
+    }
     if (!response.ok) throw error(response.status);
     const body = await decodedResponseBody(response, decodeBody);
     checkBroker();
     const value2 = parse(body), etag2 = response.headers?.get?.("etag") || null;
     const meta = id && !fresh ? { userId: id } : {};
-    const record = { body, etag: etag2, savedAt: now(), usedAt: now(), ...meta };
+    const record = {
+      body,
+      etag: etag2,
+      savedAt: now(),
+      usedAt: now(),
+      ...meta,
+      ...isSummaryShard(url) ? { summaryDate: options.summaryDate } : {}
+    };
     if (readFailed) {
     } else if (brokerGuard) {
       await queueTask(async () => {
@@ -2114,7 +2413,7 @@ async function load(url, options = {}) {
           brokerWrites.delete(work);
         }
       });
-    } else await persistValue(url, started2, store, record, id && !fresh ? id : null, appMode);
+    } else if (!isSummaryShard(url) || validSummaryDate(options.summaryDate)) await persistValue(url, started2, store, record, id && !fresh ? id : null, appMode);
     checkBroker();
     source("network", body, etag2, true, generation(url) === started2 && activeGeneration === startedAssetGeneration);
     return value2;
@@ -2125,7 +2424,39 @@ async function load(url, options = {}) {
   const saved = await safeStore(store, "get", url);
   readFailed = appMode && saved === null;
   checkBroker();
-  if (!saved || typeof saved.body !== "string") return network();
+  if (!saved || typeof saved.body !== "string" || isSummaryShard(url) && !sameSummaryDate(saved.summaryDate, options.summaryDate)) return network();
+  if (saved.absent === "not-found") {
+    source("saved", "", null);
+    if (visitLive(visit)) {
+      snapshots.get(visit.id).set(url, {
+        body: "",
+        etag: null,
+        absent: "not-found",
+        ...saved.summaryDate !== void 0 ? { summaryDate: saved.summaryDate } : {}
+      });
+      const dependency2 = visit.urls.get(url);
+      if (dependency2) dependency2.saved = { body: "", etag: null, ...saved.summaryDate !== void 0 ? { summaryDate: saved.summaryDate } : {} };
+    }
+    const dependency = visitLive(visit) ? visit.urls.get(url) : null;
+    if (dependency && !visit.candidates.has(url)) {
+      visit.candidates.set(url, {
+        state: "waiting",
+        body: null,
+        etag: null,
+        error: null,
+        startedGeneration: dependency.startedGeneration,
+        protectedUser: null
+      });
+      try {
+        schedule(() => {
+          if (visitLive(visit)) startCandidate(visit, url, dependency);
+        });
+      } catch {
+        visit.candidates.delete(url);
+      }
+    }
+    throw error(404);
+  }
   let value;
   try {
     value = parse(saved.body);
@@ -2213,11 +2544,12 @@ function cachedFetchText(url, options) {
 function cachedFetchJson(url, options) {
   return load(url, { ...options, json: true });
 }
-var UNUSED_MS, DAY_MS, CLEANUP_EVERY_MS, CLEANUP_STAMP_KEY, IDB_OPEN_TIMEOUT_MS, IDB_OP_TIMEOUT_MS, MAX_USER_COUNT, MAX_USER_BYTES, USER_PATHS, SHELF_LIB_URL2, RECOMMENDATION_PREFIX, CACHE_URLS, pendingRevalidations, revalidationOwners, generations, visits, protectedUsers, pendingUsers, snapshots, sharedSelections, documentLibs, brokerWrites, workerBroker, activeVisitId, activeGeneration, cleanupScheduled, dbPromise, globalWriteQueue, noopStore, indexedDbStore, localStamp;
+var LEDGER_KEY, DAY_MS, CLEANUP_EVERY_MS, CLEANUP_STAMP_KEY, IDB_OPEN_TIMEOUT_MS, IDB_OP_TIMEOUT_MS, MAX_USER_COUNT, MAX_USER_BYTES, MAX_SHARED_COUNT, MAX_SHARED_BYTES, DOC_GIST_IDS, INF_RELEASE_API, USER_PATHS, SHELF_LIB_URL2, RECOMMENDATION_PREFIX, CACHE_URLS, pendingRevalidations, revalidationOwners, generations, visits, protectedUsers, pendingUsers, snapshots, sharedSelections, documentLibs, brokerWrites, workerBroker, activeVisitId, activeGeneration, cleanupScheduled, dbPromise, globalWriteQueue, noopStore, indexedDbStore, localStamp;
 var init_asset_cache = __esm({
   "services/asset-cache.js"() {
+    init_config2();
     init_config();
-    UNUSED_MS = 30 * 864e5;
+    LEDGER_KEY = "__asset_ledger_v1__";
     DAY_MS = 864e5;
     CLEANUP_EVERY_MS = 7 * DAY_MS;
     CLEANUP_STAMP_KEY = "ohsorry-asset-cache-cleanup";
@@ -2225,10 +2557,17 @@ var init_asset_cache = __esm({
     IDB_OP_TIMEOUT_MS = 3e3;
     MAX_USER_COUNT = 20;
     MAX_USER_BYTES = 64 * 1024 * 1024;
+    MAX_SHARED_COUNT = 1e3;
+    MAX_SHARED_BYTES = 64 * 1024 * 1024;
+    DOC_GIST_IDS = /* @__PURE__ */ new Set([TABS.rating.noticeGistId, DEV_DOCS_GIST_ID, "c3da608194c44f431abd2f1a7a4a9f5e", "30c3ba6f87df9847291c42ea216a8d2a"]);
+    INF_RELEASE_API = "https://api.github.com/repos/OhSorry-DP/INFOhSorry/releases/latest";
     USER_PATHS = [
       /^user\/([A-Za-z0-9]+)\.json$/,
       /^hist\/([A-Za-z0-9]+)\.json$/,
       /^uslice\/([A-Za-z0-9]+)\.json$/,
+      /^uslice\/([A-Za-z0-9]+)-vec-dp\.json$/,
+      /^uslice\/([A-Za-z0-9]+)-(?:r|h)-(?:dp|sp)-(?:0[0-9]|1[0-5])\.json$/,
+      /^dbr\/([A-Z0-9]+)\.json$/,
       /^phys\/user\/([A-Za-z0-9]+)\.json$/,
       /^arrange\/([A-Za-z0-9]+)\.json$/
     ];
@@ -2267,7 +2606,9 @@ var init_asset_cache = __esm({
       RECOMMEND_SP_ORIGIN_V1_URL,
       ANALYSIS_RENDER_PROD_URL,
       ANALYSIS_RENDER_DEV_PATH,
-      USERS_LIST_FULL_URL
+      USERS_LIST_FULL_URL,
+      SP_FALLBACK_TIER_URL2,
+      OH_SORRY_SHELF_LIB_URL
     ]);
     pendingRevalidations = /* @__PURE__ */ new Set();
     revalidationOwners = /* @__PURE__ */ new Map();
@@ -2295,20 +2636,23 @@ var init_asset_cache = __esm({
     };
     indexedDbStore = {
       get: (url) => operation("get", url),
-      put: (url, value) => operation("put", url, value),
-      delete: (url) => operation("delete", url),
-      keys: () => operation("getAllKeys"),
+      put: (url, value) => indexedDbStore.batch([{ type: "put", url, value }], { appMode: isIidxApp() }),
+      delete: (url) => indexedDbStore.batch([{ type: "delete", url }], { appMode: isIidxApp() }),
+      keys: async () => (await operation("getAllKeys") || []).filter((key2) => key2 !== LEDGER_KEY),
       // batch는 후보 쓰기와 LRU 정리를 한 트랜잭션으로 적용한다.
       async batch(ops, {
         protectedUsers: protectedIds = [],
         now = Date.now(),
         signal,
         isValid = () => true,
-        appMode = false
+        appMode = false,
+        reconcile = false,
+        cleanupInvalid = false,
+        deleteUserId = null
       } = {}) {
         const db = await openDb();
         if (!db) return false;
-        const runBatch = (trim) => new Promise((resolve) => {
+        const runBatch = (trim, reconcilePass = false) => new Promise((resolve) => {
           let tx, timer, settled = false, operationError = null, timedOut = false;
           const quotaError = (error) => error?.name === "QuotaExceededError";
           const finish = (ok, error = null) => {
@@ -2326,7 +2670,7 @@ var init_asset_cache = __esm({
           try {
             tx = db.transaction("assets", "readwrite");
             const store = tx.objectStore("assets");
-            const records = [];
+            const records = [], invalidUrls = [];
             if (signal?.aborted) {
               try {
                 tx.abort();
@@ -2356,73 +2700,194 @@ var init_asset_cache = __esm({
               }
               finish(false);
             }, IDB_OP_TIMEOUT_MS);
-            if (!trim) {
-              if (signal?.aborted || !isValid()) {
+            const ledgerReq = typeof store.get === "function" ? store.get(LEDGER_KEY) : null;
+            const readLedger = (initialLedger) => {
+              let existingLedger = initialLedger;
+              const apply = () => {
                 try {
-                  tx.abort();
-                } catch {
+                  if (signal?.aborted || !isValid()) {
+                    try {
+                      tx.abort();
+                    } catch {
+                    }
+                    finish(false);
+                    return;
+                  }
+                  let ledger = validLedger(existingLedger) ? structuredClone(existingLedger) : buildLedger(records);
+                  const operations = [...ops];
+                  if (deleteUserId != null) {
+                    for (const [url, entry] of Object.entries(ledger.entries))
+                      if (entry.kind === "user" && entry.userId === deleteUserId && !operations.some((op) => op.type === "delete" && op.url === url)) operations.push({ type: "delete", url });
+                  }
+                  for (const op of operations) {
+                    if (op.url === LEDGER_KEY) continue;
+                    if (op.type === "delete") delete ledger.entries[op.url];
+                    else {
+                      const kind = assetKind(op.url, op.value);
+                      if (!kind || typeof op.value?.body !== "string" || !Number.isFinite(op.value.usedAt)) {
+                        try {
+                          tx.abort();
+                        } catch {
+                        }
+                        finish(false);
+                        return;
+                      }
+                      ledger.entries[op.url] = {
+                        kind,
+                        bytes: bytes(op.value.body),
+                        usedAt: op.value.usedAt,
+                        ...kind === "user" ? { userId: groupId(op.value.userId) } : {}
+                      };
+                    }
+                  }
+                  const users = /* @__PURE__ */ new Map(), shared = [];
+                  for (const [url, entry] of Object.entries(ledger.entries)) {
+                    if (entry.kind === "user") {
+                      const row = users.get(entry.userId) || { bytes: 0, usedAt: -Infinity, urls: [] };
+                      row.bytes += entry.bytes;
+                      row.usedAt = Math.max(row.usedAt, entry.usedAt);
+                      row.urls.push(url);
+                      users.set(entry.userId, row);
+                    } else if (entry.kind === "shared-variable") shared.push([url, entry]);
+                  }
+                  const changedUserIds = new Set(ops.filter((op) => op.type === "put" && op.url !== LEDGER_KEY && assetKind(op.url, op.value) === "user").map((op) => groupId(op.value.userId)));
+                  const evict = [];
+                  let userBytes = [...users.values()].reduce((n, u) => n + u.bytes, 0);
+                  const userCandidates = [...users].filter(([id]) => !protectedIds.includes(id) && !changedUserIds.has(id)).sort((a, b) => a[1].usedAt - b[1].usedAt || a[0].localeCompare(b[0]));
+                  let userIndex = 0;
+                  while ((!appMode || trim) && (users.size > MAX_USER_COUNT || userBytes > MAX_USER_BYTES)) {
+                    const candidate = userCandidates[userIndex++];
+                    if (!candidate) {
+                      try {
+                        tx.abort();
+                      } catch {
+                      }
+                      finish(false);
+                      return;
+                    }
+                    for (const url of candidate[1].urls) {
+                      evict.push(url);
+                      delete ledger.entries[url];
+                    }
+                    userBytes -= candidate[1].bytes;
+                    users.delete(candidate[0]);
+                  }
+                  const protectedShared = new Set(ops.filter((op) => op.type === "put").map((op) => op.url));
+                  for (const visit of visits.values()) if (visitLive(visit)) for (const url of visit.urls.keys()) protectedShared.add(url);
+                  let sharedCount = shared.length, sharedBytes = shared.reduce((n, [, e]) => n + e.bytes, 0), sharedIndex = 0;
+                  const sharedCandidates = shared.filter(([url]) => !protectedShared.has(url)).sort((a, b) => a[1].usedAt - b[1].usedAt || a[0].localeCompare(b[0]));
+                  while ((!appMode || trim) && (sharedCount > MAX_SHARED_COUNT || sharedBytes > MAX_SHARED_BYTES)) {
+                    const candidate = sharedCandidates[sharedIndex++];
+                    if (!candidate) {
+                      try {
+                        tx.abort();
+                      } catch {
+                      }
+                      finish(false);
+                      return;
+                    }
+                    sharedCount--;
+                    sharedBytes -= candidate[1].bytes;
+                    evict.push(candidate[0]);
+                    delete ledger.entries[candidate[0]];
+                  }
+                  for (const op of operations) writeOperation(store, op);
+                  for (const url of invalidUrls) writeOperation(store, { type: "delete", url });
+                  for (const url of evict) writeOperation(store, { type: "delete", url });
+                  store.put(ledger, LEDGER_KEY);
+                } catch (error) {
+                  operationError = error;
+                  try {
+                    tx.abort();
+                  } catch {
+                  }
+                  finish(false, error);
                 }
-                finish(false);
-                return;
-              }
-              try {
-                for (const op of ops) writeOperation(store, op);
-              } catch (error) {
-                operationError = error;
+              };
+              const ledgerMissing = !validLedger(existingLedger);
+              const needsRebuild = trim || reconcilePass || ledgerMissing;
+              if (!needsRebuild) apply();
+              else if (ledgerMissing && !trim && !reconcilePass && deleteUserId == null && ops.every((op) => op.type === "delete")) {
                 try {
-                  tx.abort();
-                } catch {
+                  for (const op of ops) writeOperation(store, op);
+                } catch (error) {
+                  operationError = error;
+                  try {
+                    tx.abort();
+                  } catch {
+                  }
+                  finish(false, error);
                 }
-                finish(false, error);
+              } else {
+                try {
+                  const cursorReq = store.openCursor();
+                  cursorReq.onerror = (event) => {
+                    operationError = event?.target?.error || cursorReq.error;
+                    try {
+                      tx.abort();
+                    } catch {
+                    }
+                    finish(false, operationError);
+                  };
+                  cursorReq.onsuccess = () => {
+                    try {
+                      const cursor = cursorReq.result;
+                      if (cursor) {
+                        if (cursor.key !== LEDGER_KEY) {
+                          records.push([cursor.key, cursor.value]);
+                          if (cleanupInvalid && (!assetKind(cursor.key, cursor.value) || typeof cursor.value?.body !== "string" || !Number.isFinite(cursor.value.usedAt))) invalidUrls.push(cursor.key);
+                        }
+                        cursor.continue();
+                        return;
+                      }
+                      for (const url of invalidUrls) {
+                        const index = records.findIndex(([key2]) => key2 === url);
+                        if (index >= 0) records.splice(index, 1);
+                      }
+                      const rebuilt = buildLedger(records);
+                      existingLedger = rebuilt;
+                      apply();
+                    } catch (error) {
+                      operationError = error;
+                      try {
+                        tx.abort();
+                      } catch {
+                      }
+                      finish(false, error);
+                    }
+                  };
+                } catch (error) {
+                  operationError = error;
+                  try {
+                    tx.abort();
+                  } catch {
+                  }
+                  finish(false, error);
+                }
               }
-              return;
-            }
-            const cursorReq = store.openCursor();
-            cursorReq.onerror = (event) => {
-              operationError = event?.target?.error || cursorReq.error;
-              try {
-                tx.abort();
-              } catch {
-              }
-              finish(false, operationError);
             };
-            cursorReq.onsuccess = () => {
-              const cursor = cursorReq.result;
-              if (cursor) {
-                records.push([cursor.key, cursor.value]);
-                cursor.continue();
-                return;
-              }
-              if (settled) return;
-              if (signal?.aborted || !isValid()) {
+            if (ledgerReq) {
+              ledgerReq.onerror = (event) => {
+                operationError = event?.target?.error || ledgerReq.error;
                 try {
                   tx.abort();
                 } catch {
                 }
-                finish(false);
-                return;
-              }
-              const result = trimUsers(records, ops, protectedIds);
-              if (!result) {
+                finish(false, operationError);
+              };
+              ledgerReq.onsuccess = () => {
                 try {
-                  tx.abort();
-                } catch {
+                  readLedger(ledgerReq.result);
+                } catch (error) {
+                  operationError = error;
+                  try {
+                    tx.abort();
+                  } catch {
+                  }
+                  finish(false, error);
                 }
-                finish(false);
-                return;
-              }
-              try {
-                for (const op of ops) writeOperation(store, op);
-                for (const url of result.evict) writeOperation(store, { type: "delete", url });
-              } catch (error) {
-                operationError = error;
-                try {
-                  tx.abort();
-                } catch {
-                }
-                finish(false, error);
-              }
-            };
+              };
+            } else readLedger(null);
           } catch (error) {
             operationError = error;
             if (tx)
@@ -2433,7 +2898,7 @@ var init_asset_cache = __esm({
             finish(false, error);
           }
         });
-        const first = await runBatch(!appMode);
+        const first = await runBatch(false, reconcile);
         if (appMode && first.quota && !signal?.aborted && isValid())
           return (await runBatch(true)).ok;
         return first.ok;
@@ -2457,15 +2922,33 @@ var init_asset_cache = __esm({
   }
 });
 
+// services/live-fresh.js
+function normalizeLiveId(id) {
+  return String(id || "").replace(/-/g, "").toUpperCase().trim();
+}
+function liveFetchInit(kind, iidxId, now = Date.now()) {
+  const fresh = (freshUntil.get(`${kind}:${normalizeLiveId(iidxId)}`) || 0) > now;
+  return { suffix: fresh ? "?fresh=1" : "", cache: fresh ? "no-store" : "no-cache" };
+}
+var freshUntil;
+var init_live_fresh = __esm({
+  "services/live-fresh.js"() {
+    freshUntil = /* @__PURE__ */ new Map();
+  }
+});
+
 // services/loaders.js
-var SP_FALLBACK_TIER_URL2, RECS_PHYS_MANIFEST_SHA256, SP_PHYS_AXES, SP_PHYS_VERSIONS, SP_PHYS_UNITS, RECS_PHYS_AXES, RECS_PHYS_VERSIONS, RECS_PHYS_V3_AXES, RECS_PHYS_V3_VERSIONS, RECS_PHYS_V3_UNITS, RECS_PHYS_UNITS, RECS_PHYS_EXPECTED_CONTRACT, RECS_PHYS_USER_VERSIONS;
+var SP_FALLBACK_TIER_URL3, RECS_PHYS_MANIFEST_SHA256, RECS_PHYS_V4_MANIFEST_SHA256, RECS_PHYS_ACTIVE_DP_VERSION, SP_PHYS_AXES, SP_PHYS_VERSIONS, SP_PHYS_UNITS, RECS_PHYS_AXES, RECS_PHYS_VERSIONS, RECS_PHYS_V3_AXES, RECS_PHYS_V3_VERSIONS, RECS_PHYS_V3_UNITS, RECS_PHYS_V4_VERSIONS, RECS_PHYS_V4_CONFIG, RECS_PHYS_UNITS, RECS_PHYS_EXPECTED_CONTRACT, RECS_PHYS_USER_VERSIONS;
 var init_loaders = __esm({
   "services/loaders.js"() {
-    init_config();
+    init_config2();
     init_live_fresh();
     init_asset_cache();
-    SP_FALLBACK_TIER_URL2 = DATA_CDN_URL + "data/sp-fallback-tier.json";
+    init_helpers();
+    SP_FALLBACK_TIER_URL3 = DATA_CDN_URL + "data/sp-fallback-tier.json";
     RECS_PHYS_MANIFEST_SHA256 = "6449b622c6d5fa19869ec4bb77fc342a96b2b96db2e614c7d55f708034aac1ee";
+    RECS_PHYS_V4_MANIFEST_SHA256 = "ad2fbcda73c9524a2120b1154749ddc504251e46837f96ce25111b5a383a94b5";
+    RECS_PHYS_ACTIVE_DP_VERSION = /^[a-f0-9]{64}$/.test(RECS_PHYS_V4_MANIFEST_SHA256 || "") ? "v4" : "v2";
     SP_PHYS_AXES = Object.freeze(["NOTES", "CHORD", "PEAK", "CHARGE", "SCRATCH", "PHRASE", "JACK", "TRILL", "RAND", "STAIR_UP", "STAIR_DN", "K1", "K2", "K3", "K4", "K5", "K6", "K7", "DOUBLE_STAIR"]);
     SP_PHYS_VERSIONS = Object.freeze({ model_version: "phys-line-sp-v1", line_version: "phys-line-sp-v1", mean_version: "mean-os-pattern-span-sp-v1", q_version: "q-samehand-2s-v1", time_axis_version: "ta-20261004" });
     SP_PHYS_UNITS = Object.freeze(Object.fromEntries(SP_PHYS_AXES.map((axis) => [axis, "notes/s/side"])));
@@ -2519,6 +3002,24 @@ var init_loaders = __esm({
       axis,
       ["HSTAIR_SYNC", "HSTAIR_SAMESHAPE", "HSTAIR_DIFFSHAPE"].includes(axis) ? "notes/s/both-hands" : "notes/s/hand"
     ])));
+    RECS_PHYS_V4_VERSIONS = Object.freeze({
+      model_version: "phys-line-v4",
+      line_version: "phys-line-v4",
+      mean_version: "mean-os-pattern-span-v4",
+      q_version: "q-samehand-2s-v1",
+      time_axis_version: "ta-20261004"
+    });
+    RECS_PHYS_V4_CONFIG = {
+      style: "DP",
+      axes: RECS_PHYS_V3_AXES,
+      versions: RECS_PHYS_V4_VERSIONS,
+      units: RECS_PHYS_V3_UNITS,
+      sha: RECS_PHYS_V4_MANIFEST_SHA256,
+      model: "phys-line-v4",
+      prefix: "recs-phys-phys-line-v4",
+      userPath: "phys/user",
+      unavailable: /^[a-f0-9]{64}$/.test(RECS_PHYS_V4_MANIFEST_SHA256 || "") ? null : "manifest_unconfigured"
+    };
     RECS_PHYS_UNITS = Object.freeze(Object.fromEntries(RECS_PHYS_AXES.map((axis) => [
       axis,
       ["HSTAIR_SYNC", "HSTAIR_SAMESHAPE", "HSTAIR_DIFFSHAPE"].includes(axis) ? "notes/s/both-hands" : "notes/s/hand"
@@ -2707,7 +3208,7 @@ var init_router = __esm({
 var init_remote_entry = __esm({
   "services/remote-entry.js"() {
     init_router();
-    init_config();
+    init_config2();
     init_user_profile();
     init_asset_cache();
   }
@@ -2716,10 +3217,12 @@ var init_remote_entry = __esm({
 // services/auth.js
 var init_auth = __esm({
   "services/auth.js"() {
-    init_config();
+    init_config2();
     init_user_profile();
     init_remote_entry();
     init_live_fresh();
+    init_config2();
+    init_asset_cache();
   }
 });
 
@@ -2811,7 +3314,7 @@ function loadArrangeShared(fetchImpl, iidxId, { visitId, onSource } = {}) {
 var sharedArrange;
 var init_arrange = __esm({
   "services/arrange.js"() {
-    init_config();
+    init_config2();
     init_live_fresh();
     init_auth();
     init_asset_cache();
@@ -3114,7 +3617,7 @@ function invalidateUserHist(iidxId, options) {
 var SHA256_K, defaultLoader;
 var init_user_hist = __esm({
   "services/user-hist.js"() {
-    init_config();
+    init_config2();
     init_user_profile();
     init_asset_cache();
     SHA256_K = new Uint32Array([
@@ -3355,7 +3858,8 @@ function isNotIn(keySet, normFn, title, slot) {
 var DIFF_TO_SLOT_LETTER, STATUS_TTL_MS;
 var init_service_status = __esm({
   "services/service-status.js"() {
-    init_config();
+    init_config2();
+    init_asset_cache();
     DIFF_TO_SLOT_LETTER = { BEGINNER: "B", NORMAL: "N", HYPER: "H", ANOTHER: "A", LEGGENDARIA: "L" };
     STATUS_TTL_MS = 5 * 60 * 1e3;
   }
@@ -3555,14 +4059,23 @@ async function loadDesktopStarResourcesOnce(fetchImpl, resourceCache, {
   ];
   const options = { visitId, fetchImpl, ...store === void 0 ? {} : { store } };
   for (const [url, key2] of scripts) {
+    if (key2 === "OhsorryNorm" && typeof win?.OhsorryNorm?.norm === "function") {
+      win.OhsorryNorm.norm = wrapNormFunction(win.OhsorryNorm.norm);
+    }
     let timer;
     const timeout = new Promise((_, reject) => {
       timer = setTimeoutImpl(() => reject(new Error(`${url} \uC694\uCCAD \uC2DC\uAC04 \uCD08\uACFC`)), CDN_TIMEOUT_MS);
     });
     try {
       const body = await Promise.race([cachedFetchText(url, options), timeout]);
-      if (!win?.[key2]) {
+      if (key2 === "OhsorryNorm" && typeof win?.OhsorryNorm?.norm === "function") {
+        win.OhsorryNorm.norm = wrapNormFunction(win.OhsorryNorm.norm);
+      }
+      if (key2 === "OhsorryNorm" ? typeof win?.OhsorryNorm?.norm !== "function" : !win?.[key2]) {
         (0, eval)(body);
+      }
+      if (key2 === "OhsorryNorm" && typeof win?.OhsorryNorm?.norm === "function") {
+        win.OhsorryNorm.norm = wrapNormFunction(win.OhsorryNorm.norm);
       }
     } catch {
     } finally {
@@ -4758,7 +5271,7 @@ function createUserProfileLoader(fetchImpl = globalThis.fetch, {
 var IIDX_SLOTS, IIDX_LAMPS, IIDX_DIFFS, IIDX_DAN_NAMES, INF_USER_FIELDS, remoteMemoryKey, lanAccess, refreshLanAccess, remoteLiveChanged, defaultLoader2;
 var init_user_profile = __esm({
   "services/user-profile.js"() {
-    init_config();
+    init_config2();
     init_arrange();
     init_arrange2();
     init_live_fresh();
@@ -4820,67 +5333,16 @@ var init_weakness = __esm({
 // pages/grid-shelf.js
 init_i18n();
 init_ui_lang();
+init_config();
+init_helpers();
 
-// legacy/services/config.js
-var _IS_LOCAL_DEV = typeof location !== "undefined" && ["localhost", "127.0.0.1"].indexOf(location.hostname) !== -1;
-var _devOrGist = (devPath, gistUrl) => _IS_LOCAL_DEV ? devPath : gistUrl;
-var REMOTE_MODE = typeof location !== "undefined" && new URLSearchParams(location.search).has("remote");
-var _CARD_BUNDLE_LEGACY = typeof __OHSORRY_LEGACY_GIST__ !== "undefined" && __OHSORRY_LEGACY_GIST__;
-var _GIST_FLAT = "https://gist.githubusercontent.com/OhSorry-DP/c3da608194c44f431abd2f1a7a4a9f5e/raw/";
-var CORE_GIST_RAW = _CARD_BUNDLE_LEGACY ? _GIST_FLAT : "https://data.iidx.in/lib/";
-var DATA_BASE = _CARD_BUNDLE_LEGACY ? _GIST_FLAT : "https://data.iidx.in/data/";
-var SHELF_LIB_URL = CORE_GIST_RAW + "ohsorryShelf.js";
-var NORM_TITLE_URL = CORE_GIST_RAW + "normTitle.js";
-var ZASA_DATA_URL = DATA_BASE + "zasa-data.json";
-var AC_SONG_LIST_URL = DATA_BASE + "acSongList.json";
-var TEXTAGE_META_URL = DATA_BASE + "textage-meta.json";
-var ANALYSIS_RENDER_URL = _devOrGist("./gist-modules/analysisRender.js", CORE_GIST_RAW + "analysisRender.js");
-var FEATURE_SCORES_URL = DATA_BASE + "feature-scores-slim.json";
-var SP_FEATURE_SCORES_URL = DATA_BASE + "sp-feature-scores-slim.json";
-var SP_RATE_REF_URL = DATA_BASE + "sp-rate-reference.json";
-var SP_ARRANGE_URL = DATA_BASE + "sp-arrange.json";
-var SP_CPI_URL = DATA_BASE + "cpi.json";
-var SP_TIER12_URL = DATA_BASE + "sp-tier-12.json";
-var SP_FALLBACK_TIER_URL = DATA_BASE + "sp-fallback-tier.json";
-var SP11_TIER_URL = DATA_BASE + "sp11-tier.json";
-var SP_OSR_URL = DATA_BASE + "sp-osr.json";
-var WEAKNESS_POPMEAN_URL = DATA_BASE + "weakness-popmean.json";
-var DBR_RECOMMEND_URL = DATA_BASE + "dbr-inf-recommend.json";
-var SERIES_NAME_URL = _CARD_BUNDLE_LEGACY ? "https://gist.githubusercontent.com/OhSorry-DP/30c3ba6f87df9847291c42ea216a8d2a/raw/series-name.json" : DATA_BASE + "series-name.json";
-var OHSORRY_RENDER_URL = CORE_GIST_RAW + "ohsorryRender.js";
-var CALC_WEAKNESS_URL = CORE_GIST_RAW + "calcWeakness.js";
-var REACH_NPS_URL = CORE_GIST_RAW + "reachNps.js";
-var NPS_SECTIONS_URL = CORE_GIST_RAW + "npsSections.js";
-var RECOMMEND_URL = _devOrGist("./_devlib/recommend.js", CORE_GIST_RAW + "recommend.js");
-var DBCONN_URL = _devOrGist("./_devlib/dbConn.js", CORE_GIST_RAW + "dbConn.js");
-var PATTERNS_URL = DATA_BASE + "patterns-dp-1112.json";
-var PATTERNS_URL_0810 = DATA_BASE + "patterns-dp-0810.json";
-var PATTERNS_URL_REST = DATA_BASE + "patterns-dp-rest.json";
-var SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImN2eHBlZWN4aWF3ZGRtcnpiZHZuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzg5ODMxMzQsImV4cCI6MjA5NDU1OTEzNH0.lWnnSsSIFFLs7NsJq5yI6fe9HPiT9yQ3Pj-8sgfGuxI";
-var TABS = {
-  howto: { label: "How To", path: "./pages/howto/howto.md", type: "md" },
-  users: { label: "User", type: "users" },
-  grid: { label: "Grid", type: "shelf" },
-  docs: { label: "Docs", type: "docs" },
-  link: { label: "Link", path: "./pages/link/link.md", type: "md" },
-  rating: {
-    ratingPath: DATA_BASE + "ohSorryRating.json",
-    noticeGistId: "469f7a7bfa0d25b6575e9ae4f808256a"
-  }
-};
-var DEV_DOCS_GIST_ID = "ae7599c6f4dd69942ebf0b81e6e07019";
-var DOCS_TREE = [
-  { id: "rating", title: "\uB09C\uC774\uB3C4 \uCD94\uC815", type: "rating-table", tab: 1 },
-  { id: "reports", title: "\uC624\uC18C\uB9AC \uC7AC\uD3C9\uAC00 \uB9AC\uD3EC\uD2B8", type: "doc-list", kind: "report", tab: 2, gistId: TABS.rating.noticeGistId },
-  { id: "inflist", title: "zasa \uBBF8\uB4F1\uC7AC \uACE1 \uCD94\uC815 \uB9AC\uC2A4\uD2B8", type: "inf-shelf", tab: 3 },
-  { id: "spfallback", title: "SP12 5ch \uBBF8\uB4F1\uC7AC\uACE1", type: "sp-fallback", tab: 5 },
-  { id: "dev", title: "\uAC1C\uBC1C \uBB38\uC11C", type: "doc-list", kind: "doc", tab: 4, gistId: DEV_DOCS_GIST_ID, sidebar: true }
-];
-var SERVICE_STATUS_URL = _CARD_BUNDLE_LEGACY ? "https://gist.githubusercontent.com/OhSorry-DP/30c3ba6f87df9847291c42ea216a8d2a/raw/service-status.json" : DATA_BASE + "service-status.json";
-var SERVICE_STATUS_CACHE_MS = 5 * 60 * 1e3;
+// legacy/services/loaders.js
+init_config();
+init_helpers();
+init_asset_cache();
+init_config2();
 
 // pages/grid-shelf.js
-init_helpers();
 init_loaders();
 
 // services/grid-data.js
@@ -5000,13 +5462,19 @@ init_user_profile();
 init_service_status();
 
 // services/grid-stale.js
-init_config();
+init_config2();
 init_user_profile();
 
+// legacy/user/logic/staleProbe.js
+init_config();
+
 // legacy/services/api.js
+init_config();
 init_helpers();
 init_variants();
 init_dbr_history();
+init_asset_cache();
+init_config2();
 var HEADERS = {
   apikey: SUPABASE_KEY,
   Authorization: "Bearer " + SUPABASE_KEY,
@@ -5018,7 +5486,7 @@ var USERS_CACHE_TTL = 10 * 60 * 1e3;
 init_asset_cache();
 
 // pages/grid-shelf.js
-init_config();
+init_config2();
 init_user_profile();
 init_user_hist();
 init_user_profile();
@@ -5031,6 +5499,7 @@ init_song_pipeline();
 init_asset_cache();
 init_helpers();
 init_variants();
+init_config();
 var DIFFS = /* @__PURE__ */ new Set(["NORMAL", "HYPER", "ANOTHER", "LEGGENDARIA"]);
 var SP11_BUCKETS = ["S+", "S", "A+", "A", "B+", "B", "C+", "C", "D+", "D", "E", "F"];
 var SOURCES = /* @__PURE__ */ new Set([

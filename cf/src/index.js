@@ -117,10 +117,11 @@ async function refreshEtagMemo(env, cache, etagReq, key) {
   } catch (_) { return undefined; }   // 확인 실패 — 호출부는 들고 있던 ETag 를 유지한다
 }
 // 유저 기록 파일은 메모가 이보다 묵었으면 새 ETag 를 먼저 확인한다. 안 그러면 갱신 뒤 처음 여는 사람이 최대 하루 지난 기록을 본다(2026-12-26 곡 상세 그래프에서 이력 누락 확인).
+// 배치(arrange/)·DBR(dbr/)도 같다. 저장한 기기는 ?fresh=1 로 메모를 갱신하지만, 다른 콜로로 붙는 기기에는 옛 메모가 남는다(2026-12-31).
 // 확인이 늦으면 기다리지 않고 옛 ETag 로 답한다 — 웹의 요청 제한 시간(2.5초)보다 짧아야 한다.
 const USER_MEMO_MAX = 600;
 const USER_MEMO_WAIT_MS = 1500;
-const isUserFile = (key) => USER_RE.test(key) || HIST_RE.test(key) || BEST_RE.test(key) || USLICE_RE.test(key);
+const isUserFile = (key) => USER_RE.test(key) || HIST_RE.test(key) || BEST_RE.test(key) || USLICE_RE.test(key) || ARRANGE_RE.test(key) || DBR_RE.test(key);
 
 function corsHeaders() {
   return {
