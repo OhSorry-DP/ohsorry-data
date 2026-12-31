@@ -131,6 +131,11 @@ https://data.iidx.in/version.json
 
 ## 변경 이력
 
+### 2026-12-31 — SP 분포 파일에 상위 12명 닉네임 추가
+
+- `dist/sp/{song_id}-{diff}.json` 본문에 `names:[{id,rate,name}]` 을 더했다. `rate` 는 `samples` 와 같은 값이고, 점수율 내림차순 → ID 순으로 12명까지다. 웹 SP 곡 상세의 분포 그래프가 읽는다.
+- `v`·`samples` 와 `dist/dp/` 본문은 그대로다. 첫 실행은 SP 파일 약 7,000개를 모두 다시 올려 평소보다 오래 걸린다.
+
 ### 2026-12-31 — 페르소나 인구 통계를 새 패턴 정의로 교체
 
 - `persona-pop.json`·`persona-popmean.json`·`persona-popmean-sp.json` 을 DP 404명·SP 423명으로 다시 만들었다. 잭·축연타의 새 정의와 섞인 계단·섞인 트릴·폴리리듬이 들어 있다.
