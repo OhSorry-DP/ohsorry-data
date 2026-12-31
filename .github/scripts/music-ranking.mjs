@@ -81,8 +81,8 @@ function archiveBounds(type, nowMs, mode) {
 function aggregatePeriod(validRows, mode, period) {
   const songs = new Map();
   for (const row of validRows) if ((mode === ALL_MODE || row.mode === mode) && row.day >= period.from && row.day <= period.to) {
-    const item = songs.get(row.song) ?? { users: new Set(), days: new Set(), diffs: new Map(), charts: new Map() };
-    item.users.add(row.user); item.days.add(`${row.user}|${row.day}`);
+    const item = songs.get(row.song) ?? { users: new Set(), diffs: new Map(), charts: new Map() };
+    item.users.add(row.user);
     if (mode === ALL_MODE) {
       const chartKey = `${row.diff}|${row.mode === 'sp' ? 0 : 1}`;
       const chart = item.charts.get(chartKey) ?? { diff: row.diff, style: row.mode === 'sp' ? 0 : 1, users: new Set(), days: new Set() };
@@ -97,13 +97,13 @@ function aggregatePeriod(validRows, mode, period) {
   if (mode === ALL_MODE) {
     const chartRows = [...songs].flatMap(([song, item]) => [...item.charts.values()].map((chart) => ({
       song, users: chart.users.size, updates: chart.days.size, diff: chart.diff, style: chart.style,
-    }))).sort((a, b) => b.users - a.users || b.updates - a.updates || a.song - b.song || b.diff - a.diff || b.style - a.style)
+    }))).sort((a, b) => b.updates - a.updates || b.users - a.users || a.song - b.song || b.diff - a.diff || b.style - a.style)
       .slice(0, 100).map(({ song, users: userCount, updates, diff, style }) => [song, userCount, updates, diff, style]);
     const ordered = [...songs].map(([song, item]) => {
-      const top = [...item.charts.values()].sort((a, b) => b.users.size - a.users.size || b.days.size - a.days.size
+      const top = [...item.charts.values()].sort((a, b) => b.days.size - a.days.size || b.users.size - a.users.size
         || b.diff - a.diff || b.style - a.style)[0];
-      return { song, users: item.users.size, updates: item.days.size, topDiff: top.diff, topStyle: top.style };
-    }).sort((a, b) => b.users - a.users || b.updates - a.updates || a.song - b.song).slice(0, 100)
+      return { song, users: item.users.size, updates: [...item.charts.values()].reduce((sum, chart) => sum + chart.days.size, 0), topDiff: top.diff, topStyle: top.style };
+    }).sort((a, b) => b.updates - a.updates || b.users - a.users || a.song - b.song || b.topDiff - a.topDiff || b.topStyle - a.topStyle).slice(0, 100)
       .map(({ song, users: userCount, updates, topDiff, topStyle }) => [song, userCount, updates, topDiff, topStyle]);
     return { key: period.key, from: period.from, to: period.to, all: ordered, charts: chartRows };
   }
@@ -111,12 +111,13 @@ function aggregatePeriod(validRows, mode, period) {
   for (let diff = mode === 'dp' ? 1 : 0; diff <= 4; diff += 1) {
     byDiff[String(diff)] = [...songs].map(([song, item]) => ({ song, users: item.diffs.get(diff)?.users.size ?? 0,
       updates: item.diffs.get(diff)?.days.size ?? 0 })).filter((item) => item.users)
-      .sort((a, b) => b.users - a.users || b.updates - a.updates || a.song - b.song)
+      .sort((a, b) => b.updates - a.updates || b.users - a.users || a.song - b.song)
       .slice(0, 100).map(({ song, users: usersCount, updates }) => [song, usersCount, updates]);
   }
-  const ordered = [...songs].map(([song, item]) => ({ song, users: item.users.size, updates: item.days.size,
-    topDiff: [...item.diffs].sort((a, b) => b[1].users.size - a[1].users.size || b[1].days.size - a[1].days.size || b[0] - a[0])[0]?.[0] ?? null }))
-    .sort((a, b) => b.users - a.users || b.updates - a.updates || a.song - b.song).slice(0, 100)
+  const ordered = [...songs].map(([song, item]) => ({ song, users: item.users.size,
+    updates: [...item.diffs.values()].reduce((sum, chart) => sum + chart.days.size, 0),
+    topDiff: [...item.diffs].sort((a, b) => b[1].days.size - a[1].days.size || b[1].users.size - a[1].users.size || b[0] - a[0])[0]?.[0] ?? null }))
+    .sort((a, b) => b.updates - a.updates || b.users - a.users || a.song - b.song || (b.topDiff ?? -Infinity) - (a.topDiff ?? -Infinity)).slice(0, 100)
     .map(({ song, users: usersCount, updates, topDiff }) => [song, usersCount, updates, topDiff]);
   return { key: period.key, from: period.from, to: period.to, all: ordered, byDiff };
 }

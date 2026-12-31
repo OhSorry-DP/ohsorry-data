@@ -225,7 +225,7 @@ test('뮤직 all은 같은 유저의 SP·DP를 곡에서 합치고 all 단독 �
     assert.deepEqual(actual.byDiff, byDiff);
   }
   const combined = periods.get('all-day-2026-10-11');
-  assert.deepEqual(combined.all, [[10, 1, 1, 3, 1]]);
+  assert.deepEqual(combined.all, [[10, 1, 2, 3, 1]]);
   assert.deepEqual(combined.charts, [[10, 1, 1, 3, 1], [10, 1, 1, 2, 0]]);
   const selected = parseMusicRecompute('all-day:2026-10-11', '2026-10-12T21:00:00Z');
   const reads = [], puts = [];
