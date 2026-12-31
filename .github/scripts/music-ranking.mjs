@@ -16,7 +16,8 @@ const shiftMonth = (date, count) => {
   const [year, month] = date.slice(0, 7).split('-').map(Number);
   return new Date(Date.UTC(year, month - 1 + count, 1)).toISOString().slice(0, 10);
 };
-const archiveDays = { day: 7, week: 4, month: 12 };
+// 마지막 하나는 웹에서 가장 먼 표시 기간의 등락 비교에만 사용한다.
+const archiveDays = { day: 8, week: 5, month: 13 };
 
 function bounds(type, date) {
   if (type === 'day') return { key: date, from: date, to: date };
