@@ -3,6 +3,7 @@ import { findInitialLoad } from './growth-lib.mjs';
 import { getText, putText, createRequestGate } from './r2-client.mjs';
 
 const MODES = ['dp', 'sp'];
+const ALL_MODE = 'all';
 const PERIODS = ['day', 'week', 'month'];
 const cmp = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 const dateText = (date) => `${date.slice(0, 4)}-${date.slice(4, 6)}-${date.slice(6, 8)}`;
@@ -37,7 +38,7 @@ export function parseMusicRecompute(value, now = new Date()) {
   const entries = value.split(',');
   const selected = [], seen = new Set();
   for (const item of entries) {
-    const match = /^(dp|sp)-(day|week|month):(.+)$/.exec(item);
+    const match = /^(dp|sp|all)-(day|week|month):(.+)$/.exec(item);
     if (!match) throw new Error(`잘못된 music_recompute 항목: ${item}`);
     const [, mode, type, key] = match;
     let period;
@@ -50,7 +51,7 @@ export function parseMusicRecompute(value, now = new Date()) {
       if (type === 'week' && period.key !== key) throw new Error(`주간 key는 월요일이어야 함: ${key}`);
     }
     if (!confirmed({ type, period, nowMs })) throw new Error(`미확정 기간: ${item}`);
-    if (mode === 'sp' && type === 'month' && period.key < '2026-07') throw new Error(`SP 월별 시작 전 기간: ${item}`);
+    if ((mode === 'sp' || mode === ALL_MODE) && type === 'month' && period.key < '2026-07') throw new Error(`${mode.toUpperCase()} 월별 시작 전 기간: ${item}`);
     const archive = archiveBounds(type, nowMs, mode);
     if (!archive.some((candidate) => candidate.key === period.key)) throw new Error(`보관 범위 밖 기간: ${item}`);
     const id = `${mode}-${type}-${period.key}`;
@@ -71,7 +72,7 @@ function archiveBounds(type, nowMs, mode) {
   for (let index = 0; index < count; index += 1) {
     const period = bounds(type, type === 'day' ? addDays(anchor, -index)
       : type === 'week' ? addDays(monday(anchor), -7 * index) : shiftMonth(monthStart(anchor), -index));
-    if (mode === 'sp' && type === 'month' && period.key < '2026-07') break;
+    if ((mode === 'sp' || mode === ALL_MODE) && type === 'month' && period.key < '2026-07') break;
     result.push(period);
   }
   return result;
@@ -135,6 +136,28 @@ export function buildMusicPeriods({ users, histories, songIds, now = new Date(),
       output.set(`${mode}-${type}-${period.key}`, { key: period.key, from: period.from, to: period.to, all: ordered, byDiff });
     }
   }
+  for (const type of PERIODS) for (const period of archiveBounds(type, nowMs, ALL_MODE)) {
+    const songs = new Map();
+    for (const row of validRows) if (row.day >= period.from && row.day <= period.to) {
+      const item = songs.get(row.song) ?? { users: new Set(), days: new Set(), charts: new Map() };
+      item.users.add(row.user); item.days.add(`${row.user}|${row.day}`);
+      const chartKey = `${row.diff}|${row.mode === 'sp' ? 0 : 1}`;
+      const chart = item.charts.get(chartKey) ?? { diff: row.diff, style: row.mode === 'sp' ? 0 : 1, users: new Set(), days: new Set() };
+      chart.users.add(row.user); chart.days.add(`${row.user}|${row.day}`);
+      item.charts.set(chartKey, chart); songs.set(row.song, item);
+    }
+    const chartRows = [...songs].flatMap(([song, item]) => [...item.charts.values()].map((chart) => ({
+      song, users: chart.users.size, updates: chart.days.size, diff: chart.diff, style: chart.style,
+    }))).sort((a, b) => b.users - a.users || b.updates - a.updates || a.song - b.song || b.diff - a.diff || b.style - a.style)
+      .slice(0, 100).map(({ song, users: userCount, updates, diff, style }) => [song, userCount, updates, diff, style]);
+    const ordered = [...songs].map(([song, item]) => {
+      const top = [...item.charts.values()].sort((a, b) => b.users.size - a.users.size || b.days.size - a.days.size
+        || b.diff - a.diff || b.style - a.style)[0];
+      return { song, users: item.users.size, updates: item.days.size, topDiff: top.diff, topStyle: top.style };
+    }).sort((a, b) => b.users - a.users || b.updates - a.updates || a.song - b.song).slice(0, 100)
+      .map(({ song, users: userCount, updates, topDiff, topStyle }) => [song, userCount, updates, topDiff, topStyle]);
+    output.set(`${ALL_MODE}-${type}-${period.key}`, { key: period.key, from: period.from, to: period.to, all: ordered, charts: chartRows });
+  }
   return output;
 }
 
@@ -151,6 +174,20 @@ export function validMusicDocument(value, mode, type) {
   const keys = new Set();
   let previousKey = null;
   for (const period of value.periods) {
+    if (mode === ALL_MODE) {
+      if (!period || typeof period.key !== 'string' || !validDate(period.from) || !validDate(period.to)
+        || period.from > period.to || !Array.isArray(period.all) || !Array.isArray(period.charts) || 'byDiff' in period
+        || keys.has(period.key) || !rowsValid(period.all, 5) || !rowsValid(period.charts, 5)) return false;
+      const expectedKey = type === 'month' ? period.from.slice(0, 7) : type === 'week' ? monday(period.from) : period.from;
+      if (period.key !== expectedKey || (type === 'day' && period.from !== period.to)
+        || (type === 'week' && period.to !== addDays(period.from, 6))
+        || (type === 'month' && (period.from !== `${period.key}-01` || period.to !== addDays(monthEnd(period.from), -1)))) return false;
+      if (period.all.some((row) => row[3] < (row[4] === 1 ? 1 : 0) || row[3] > 4 || ![0, 1].includes(row[4]))
+        || period.charts.some((row) => row[3] < (row[4] === 1 ? 1 : 0) || row[3] > 4 || ![0, 1].includes(row[4]))) return false;
+      if (previousKey !== null && previousKey < period.key) return false;
+      keys.add(period.key); previousKey = period.key;
+      continue;
+    }
     if (!period || typeof period.key !== 'string' || !validDate(period.from) || !validDate(period.to)
       || period.from > period.to || !Array.isArray(period.all) || !period.byDiff
       || typeof period.byDiff !== 'object' || Array.isArray(period.byDiff) || keys.has(period.key)
@@ -176,7 +213,10 @@ export async function publishMusicRankings({ periods, selected = [], mode = 'obs
   putText: put = putText, requestGate = createRequestGate(), r2Options = {}, log = console }) {
   const options = { ...r2Options, requestGate, retry: true };
   const result = { mode, files: [], puts: 0, skips: 0, failures: 0 };
-  for (const musicMode of MODES) for (const type of PERIODS) {
+  const allOnly = selected.length > 0 && selected.every((entry) => entry.mode === ALL_MODE);
+  const publishModes = selected.length === 0 ? [...MODES, ALL_MODE]
+    : allOnly ? [ALL_MODE] : selected.some((entry) => entry.mode === ALL_MODE) ? [...MODES, ALL_MODE] : MODES;
+  for (const musicMode of publishModes) for (const type of PERIODS) {
     const key = musicKey(musicMode, type);
     try {
       const oldBody = await read(key, options);

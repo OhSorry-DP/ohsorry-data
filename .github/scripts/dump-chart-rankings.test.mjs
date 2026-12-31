@@ -155,7 +155,7 @@ test('점수 단계 실패 뒤에도 뮤직 observe 파일을 끝까지 읽고 �
   let reads = 0;
   f.deps.getText = async () => { reads++; return null; };
   await assert.rejects(run(f.deps), /score failed/);
-  assert.equal(reads, 6);
+  assert.equal(reads, 9);
   assert.equal(f.calls.put.length + f.calls.del.length, 0);
   assert.equal(exitCodeForResult({ failures: 1 }), 1);
 });
@@ -206,6 +206,35 @@ test('뮤직 KST 확정 시각, 재계산 전체 검증과 기존 기간 고정'
   putText: async (...args) => { writes.push(args); return { ok: true }; }, log: quiet });
   assert.equal(result.files.find((item) => item.key === 'data/music-ranking-dp-day.json').action, 'skip');
   assert.equal(writes.length, 0);
+});
+
+test('뮤직 all은 같은 유저의 SP·DP를 곡에서 합치고 all 단독 재계산은 기존 6개 파일을 제외한다', async () => {
+  const row = (song, diff, date, style) => [song, diff, 1, 100, 34,
+    `${date}T12:00:00.000000+00:00`, date, style, 0, 10];
+  const histories = new Map([['a', [row(1, 1, '2026-08-01', 1), row(2, 0, '2026-08-01', 0),
+    row(10, 3, '2026-09-15', 1), row(10, 2, '2026-09-15', 0),
+    row(10, 3, '2026-10-11', 1), row(10, 2, '2026-10-11', 0)]]]);
+  const periods = buildMusicPeriods({ users: [{ iidx_id: 'a', dj_name: null }], histories,
+    songIds: new Set([1, 2, 10]), now: '2026-10-12T21:00:00Z' });
+  for (const [mode, diff, style, byDiff] of [
+    ['dp', 3, 1, { 1: [], 2: [], 3: [[10, 1, 1]], 4: [] }],
+    ['sp', 2, 0, { 0: [], 1: [], 2: [[10, 1, 1]], 3: [], 4: [] }],
+  ]) for (const [type, key] of [['day', '2026-10-11'], ['week', '2026-10-05'], ['month', '2026-09']]) {
+    const actual = periods.get(`${mode}-${type}-${key}`);
+    assert.deepEqual(actual.all, [[10, 1, 1, diff]]);
+    assert.deepEqual(actual.byDiff, byDiff);
+  }
+  const combined = periods.get('all-day-2026-10-11');
+  assert.deepEqual(combined.all, [[10, 1, 1, 3, 1]]);
+  assert.deepEqual(combined.charts, [[10, 1, 1, 3, 1], [10, 1, 1, 2, 0]]);
+  const selected = parseMusicRecompute('all-day:2026-10-11', '2026-10-12T21:00:00Z');
+  const reads = [], puts = [];
+  const published = await publishMusicRankings({ mode: 'publish', selected, periods,
+    getText: async (key) => { reads.push(key); return null; },
+    putText: async (key) => { puts.push(key); return { ok: true }; }, log: quiet });
+  assert.equal(published.failures, 0);
+  assert.equal(reads.length, 3);
+  assert.deepEqual(puts, ['data/music-ranking-all-day.json', 'data/music-ranking-all-week.json', 'data/music-ranking-all-month.json']);
 });
 
 test('수동 재계산은 선택한 기존 고정 기간만 교체한다', async () => {

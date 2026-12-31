@@ -131,6 +131,11 @@ https://data.iidx.in/version.json
 
 ## 변경 이력
 
+### 2026-12-31 — 뮤직 랭킹에 SP·DP 통합 순위 추가
+
+- 같은 작업이 `data/music-ranking-all-{day|week|month}.json` 3개를 더 올린다. 곡별은 SP·DP 를 둘 다 갱신한 유저도 1명으로 세고, 채보별은 SP·DP 채보를 섞은 100위다. 월별은 2026-07부터다.
+- 기존 SP·DP 파일과 확정한 순위는 그대로다. 통합만 다시 계산하려면 `music_recompute` 에 `all-month:2026-11` 처럼 적는다.
+
 ### 2026-12-31 — SP 분포 파일에 상위 12명 닉네임 추가
 
 - `dist/sp/{song_id}-{diff}.json` 본문에 `names:[{id,rate,name}]` 을 더했다. `rate` 는 `samples` 와 같은 값이고, 점수율 내림차순 → ID 순으로 12명까지다. 웹 SP 곡 상세의 분포 그래프가 읽는다.
