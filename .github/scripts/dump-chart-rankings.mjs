@@ -4,6 +4,7 @@ import { loadHistoryInputs } from './ranking-history-input.mjs';
 import { buildHistoryRankings } from './ranking-from-history.mjs';
 import { historyInstant } from './score-history.mjs';
 import { validateRows, toOutput } from './dump-first-place.mjs';
+import { buildMusicPeriods, parseMusicRecompute, publishMusicRankings } from './music-ranking.mjs';
 
 const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 
@@ -28,6 +29,7 @@ export async function run({ mode = process.env.RANKING_HISTORY_MODE,
   getText: read = getText, listEntries: listEntriesFn = listEntries,
   putText: put = putText, del: remove = del, pool: runPool = pool,
   requestGate = createRequestGate(), log = console, now = () => new Date().toISOString(),
+  musicRecompute = process.env.MUSIC_RECOMPUTE ?? '',
   ...inputDeps
 } = {}) {
   if (mode !== 'observe' && mode !== 'publish') throw new Error('RANKING_HISTORY_MODE는 observe 또는 publish여야 함');
@@ -35,8 +37,17 @@ export async function run({ mode = process.env.RANKING_HISTORY_MODE,
   if (inputDeps.fetchImpl) options.fetchImpl = inputDeps.fetchImpl;
 
   // Collection and all public output preflight must finish before any mutation.
-  const inputs = await loadInputs({ ...inputDeps, getText: read, listEntries: listEntriesFn,
-    pool: runPool, requestGate, log });
+  let inputs;
+  try {
+    inputs = await loadInputs({ ...inputDeps, getText: read, listEntries: listEntriesFn,
+      pool: runPool, requestGate, log });
+  } catch (error) {
+    log.error(`점수 랭킹 입력 수집 실패: ${error.message}`);
+    log.error(`뮤직 랭킹 입력 수집 실패: ${error.message}`);
+    throw error;
+  }
+  let result, scoreError = null;
+  try {
   const computed = await buildRankings({ users: inputs.users, histories: inputs.histories });
   const current = new Map();
   for (const { song_id, diff, rows } of computed.charts) {
@@ -76,7 +87,7 @@ export async function run({ mode = process.env.RANKING_HISTORY_MODE,
   const firstPlace = { key: 'first-place-winners.json', action: oldWinnersBody !== null && md5(oldWinnersBody) === md5(winnerBody) ? 'skip' : 'put', body: winnerBody };
   const expected = { puts: 0, deletes: 0, skips: 0 };
   for (const item of [...plan, firstPlace]) expected[item.action === 'put' ? 'puts' : item.action === 'delete' ? 'deletes' : 'skips']++;
-  const result = { mode, charts: targets, diagnosticCharts,
+  result = { mode, charts: targets, diagnosticCharts,
     counts: { users: inputs.users.length, histories: inputs.histories.size, charts: computed.charts.length, winners: computed.winners.length },
     fingerprint: inputs.fingerprint, diagnostics: inputs.diagnostics,
     plan, firstPlace, expected, puts: 0, deletes: 0, skips: 0, failures: 0, failedKeys: [], firstPlaceSkipped: false };
@@ -105,6 +116,31 @@ export async function run({ mode = process.env.RANKING_HISTORY_MODE,
     else await publish(firstPlace);
   }
   log.log(`${mode}: 채보 ${targets.length}, 예상 PUT ${expected.puts}, DELETE ${expected.deletes}, skip ${expected.skips}, 실패 ${result.failures}`);
+  } catch (error) {
+    scoreError = error;
+    log.error(`점수 랭킹 단계 실패: ${error.message}`);
+    result = { mode, charts: [], diagnosticCharts: [], counts: { users: inputs.users.length,
+      histories: inputs.histories.size, charts: 0, winners: 0 }, fingerprint: inputs.fingerprint,
+      diagnostics: inputs.diagnostics, plan: [], firstPlace: null,
+      expected: { puts: 0, deletes: 0, skips: 0 }, puts: 0, deletes: 0, skips: 0,
+      failures: 1, failedKeys: [], firstPlaceSkipped: true, error: error.message };
+  }
+  let music;
+  try {
+    const runNow = now();
+    const selected = parseMusicRecompute(musicRecompute, runNow);
+    // 곡 목록이 비면 빈 순위가 그대로 고정되므로 쓰지 않고 실패로 남긴다.
+    if (!inputs.songIds?.size) throw new Error('곡 목록이 비어 있음');
+    const periods = buildMusicPeriods({ users: inputs.users, histories: inputs.histories,
+      songIds: inputs.songIds, now: runNow, selected });
+    music = await publishMusicRankings({ periods, selected, mode, getText: read, putText: put,
+      requestGate, r2Options: inputDeps.r2Options, log });
+  } catch (error) {
+    music = { mode, files: [], puts: 0, skips: 0, failures: 1, error: error.message };
+    log.error(`뮤직 랭킹 단계 실패: ${error.message}`);
+  }
+  result.music = music;
+  if (scoreError) throw scoreError;
   return result;
 }
 
@@ -115,7 +151,7 @@ async function main() {
   process.exitCode = exitCodeForResult(result);
 }
 export function exitCodeForResult(result) {
-  return result.failures > 0 ? 1 : 0;
+  return result.failures > 0 || result.music?.failures > 0 ? 1 : 0;
 }
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   try {

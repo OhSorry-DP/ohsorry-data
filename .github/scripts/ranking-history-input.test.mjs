@@ -116,6 +116,7 @@ test('1 정상 수집: 실제 원문 8/10열, microseconds, empty history와 재
   assert.equal(first.histories.get('u1')[0][8], null);
   assert.equal(first.histories.get('u1')[0][9], null);
   assert.equal(first.histories.get('u1')[0][0], 200);
+  assert.deepEqual([...first.songIds].sort((a, b) => a - b), [200, 300, 400, 500]);
   assert.equal(first.histories.get('u1')[1][5], row10[5]);
   assert.deepEqual(first.histories.get('u2'), []);
   assert.equal(first.diagnostics.empty_hist, 2);

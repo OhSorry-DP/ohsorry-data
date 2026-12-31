@@ -132,5 +132,6 @@ export async function loadHistoryInputs(deps = {}) {
   };
   if (typeof source.log === 'function') source.log(diagnostics);
   else source.log?.info?.(diagnostics);
-  return { users, histories, fingerprint, diagnostics };
+  const songIds = new Set(songs.value.map((song) => song?.song_id).filter(Number.isInteger));
+  return { users, histories, songIds, fingerprint, diagnostics };
 }

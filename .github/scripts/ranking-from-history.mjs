@@ -30,7 +30,7 @@ export function buildHistoryRankings({ users, histories }) {
   for (const [id, rows] of histories) {
     if (!names.has(id)) continue;
     for (const row of rows) {
-      if (row[7] !== 1 || row[4] === -10) continue;
+      if (row[7] !== 1 || row[4] === -10 || row[3] === null) continue;
       const key = JSON.stringify([row[0], row[1]]);
       let group = groups.get(key);
       if (!group) {

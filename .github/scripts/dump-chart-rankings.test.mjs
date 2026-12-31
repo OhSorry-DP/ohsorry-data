@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { exitCodeForResult, run, serializeRows } from './dump-chart-rankings.mjs';
 import { md5 } from './r2-client.mjs';
 import { buildHistoryRankings } from './ranking-from-history.mjs';
+import { buildMusicPeriods, parseMusicRecompute, publishMusicRankings } from './music-ranking.mjs';
 
 const quiet = { log() {}, error() {} };
 const users = [{ iidx_id: 'a', dj_name: null }, { iidx_id: 'b', dj_name: 'Bee' }];
@@ -78,7 +79,7 @@ test('preflight failures never PUT or DELETE; empty valid history remains allowe
   ];
   for (const [label, loadInputs] of failures) await t.test(label, async () => {
     const f = fixture({ loadInputs }); await assert.rejects(run(f.deps));
-    assert.equal(f.calls.put.length + f.calls.del.length, 0);
+    assert.equal(f.calls.put.filter(([key]) => key.startsWith('ranking/')).length + f.calls.del.length, 0);
   });
   for (const [label, mutate] of [
     ['null output', (x) => { x.charts = [ranking(1, 2, [publicRow('a', null)])]; }],
@@ -86,14 +87,14 @@ test('preflight failures never PUT or DELETE; empty valid history remains allowe
   ]) await t.test(label, async () => {
     const opts = { charts: [ranking(1, 2, [publicRow('a')])], winners: [{ song_id: 1, diff: 2, iidx_id: 'a' }] }; mutate(opts);
     const f = fixture({ ...opts, remote: [{ key: 'ranking/9-9.json', etag: 'x' }] });
-    await assert.rejects(run(f.deps)); assert.equal(f.calls.put.length + f.calls.del.length, 0);
+    await assert.rejects(run(f.deps)); assert.equal(f.calls.put.filter(([key]) => key.startsWith('ranking/')).length + f.calls.del.length, 0);
   });
   const badList = fixture({ remote: [{ key: 'ranking/1-2.json', etag: 'x' }], });
   badList.deps.listEntries = async (prefix) => { if (prefix === 'ranking/') throw Error('list failure'); return []; };
-  await assert.rejects(run(badList.deps)); assert.equal(badList.calls.put.length + badList.calls.del.length, 0);
+  await assert.rejects(run(badList.deps)); assert.equal(badList.calls.put.filter(([key]) => key.startsWith('ranking/')).length + badList.calls.del.length, 0);
   const badGet = fixture({ remote: [{ key: 'ranking/1-2.json', etag: 'unknown' }] });
   badGet.deps.getText = async () => { throw Error('existing GET failure'); };
-  await assert.rejects(run(badGet.deps)); assert.equal(badGet.calls.put.length + badGet.calls.del.length, 0);
+  await assert.rejects(run(badGet.deps)); assert.equal(badGet.calls.put.filter(([key]) => key.startsWith('ranking/')).length + badGet.calls.del.length, 0);
   const empty = fixture({ charts: [ranking(1, 2, [])] });
   const result = await run(empty.deps); assert.equal(result.failures, 0);
 });
@@ -106,7 +107,7 @@ test('ETag and body comparisons skip identical bodies, PUT only changed content,
     texts: { 'ranking/2-2.json': 'old', 'ranking/3-3.json': 'existing',
       'first-place-winners.json': JSON.stringify({ _v: 'old', n: 2, w: { a: [[1, 2], [2, 2]] } }) } });
   const result = await run(f.deps);
-  assert.deepEqual(f.calls.put.map(([key]) => key), ['ranking/2-2.json']);
+  assert.deepEqual(f.calls.put.map(([key]) => key).filter((key) => key.startsWith('ranking/')), ['ranking/2-2.json']);
   assert.deepEqual(f.calls.del, ['ranking/3-3.json']);
   assert.equal(result.skips, 2);
 });
@@ -146,6 +147,77 @@ test('observe never mutates; missing or misspelled mode fails', async () => {
   const f = fixture({ mode: 'observe' }); const result = await run(f.deps);
   assert.equal(result.puts + result.deletes, 0); assert.equal(f.calls.put.length + f.calls.del.length, 0);
   for (const mode of [undefined, 'publsh']) { const x = fixture({ mode }); x.deps.mode = mode; await assert.rejects(run(x.deps)); assert.equal(x.calls.put.length + x.calls.del.length, 0); }
+});
+
+test('점수 단계 실패 뒤에도 뮤직 observe 파일을 끝까지 읽고 어느 단계 실패든 종료 코드 1', async () => {
+  const f = fixture({ mode: 'observe', buildRankings: async () => { throw new Error('score failed'); } });
+  f.deps.loadInputs = async () => ({ users, histories: new Map(), songIds: new Set([1]), fingerprint: {}, diagnostics: {} });
+  let reads = 0;
+  f.deps.getText = async () => { reads++; return null; };
+  await assert.rejects(run(f.deps), /score failed/);
+  assert.equal(reads, 6);
+  assert.equal(f.calls.put.length + f.calls.del.length, 0);
+  assert.equal(exitCodeForResult({ failures: 1 }), 1);
+});
+
+test('뮤직 기존 JSON 읽기 오류는 해당 파일 쓰기를 차단하고 점수 반환 계약을 보존한다', async () => {
+  const f = fixture({ mode: 'publish' });
+  f.deps.loadInputs = async () => ({ users, histories: new Map(), songIds: new Set([1]), fingerprint: {}, diagnostics: {} });
+  f.deps.getText = async (key) => { if (key === 'data/music-ranking-dp-day.json') throw new Error('read failed'); return null; };
+  const result = await run(f.deps);
+  assert.equal(result.charts.length, 1);
+  assert.equal(result.music.failures, 1);
+  assert.equal(f.calls.put.some(([key]) => key === 'data/music-ranking-dp-day.json'), false);
+  assert.equal(exitCodeForResult(result), 1);
+});
+
+test('뮤직 130행 포함, 131행 제외와 AC·INF 중복 제거 및 null/0점 입력 포함', () => {
+  const row = (song, diff, date, style = 1, version = 34, ex = null) =>
+    [song, diff, 1, ex, version, `${date}T12:00:00.000000+00:00`, date, style, 0, 100];
+  const rows = Array.from({ length: 20 }, (_, index) => row(index + 1, 1, '2026-10-08'));
+  rows.push(...Array.from({ length: 20 }, (_, index) => row(index + 101, 0, '2026-10-08', 0)));
+  rows.push(...Array.from({ length: 130 }, () => row(50, 1, '2026-10-09')));
+  rows.push(...Array.from({ length: 131 }, () => row(51, 1, '2026-10-10')));
+  rows.push(row(60, 3, '2026-10-11', 1, 33, null), row(60, 3, '2026-10-11', 1, 34, 0));
+  rows.push(row(61, 0, '2026-10-11', 0, 33, null));
+  const result = buildMusicPeriods({ users: [{ iidx_id: 'a', dj_name: null }],
+    histories: new Map([['a', rows]]), songIds: new Set(rows.map((item) => item[0])), now: '2026-10-12T22:00:00Z' });
+  assert.deepEqual(result.get('dp-day-2026-10-09').all, [[50, 1, 1, 1]]);
+  assert.deepEqual(result.get('dp-day-2026-10-10').all, []);
+  assert.deepEqual(result.get('dp-day-2026-10-11').all, [[60, 1, 1, 3]]);
+  assert.deepEqual(result.get('sp-day-2026-10-11').all, [[61, 1, 1, 0]]);
+  assert.deepEqual(result.get('dp-day-2026-10-08').all, []);
+});
+
+test('뮤직 KST 확정 시각, 재계산 전체 검증과 기존 기간 고정', async () => {
+  assert.throws(() => parseMusicRecompute('dp-day:2026-12-30', '2026-12-30T20:59:59Z'), /미확정/);
+  assert.equal(parseMusicRecompute('dp-day:2026-12-30', '2026-12-30T21:00:00Z').length, 1);
+  assert.throws(() => parseMusicRecompute('dp-month:2026-11,sp-week:2026-12-15', '2026-12-31T00:00:00Z'), /주간 key/);
+  assert.throws(() => parseMusicRecompute('sp-month:2026-06', '2026-12-31T00:00:00Z'), /SP 월별 시작 전/);
+  // 안 끝난 주·월이 들어가면 그대로 고정되므로 가장 최근 기간이 끝난 것인지 본다(2026-12-31 목요일).
+  const keys = [...buildMusicPeriods({ users: [], histories: new Map(), songIds: new Set([1]), now: '2026-12-31T12:00:00Z' }).keys()];
+  assert.deepEqual(['dp-day', 'dp-week', 'dp-month'].map((type) => keys.find((key) => key.startsWith(type))),
+    ['dp-day-2026-12-30', 'dp-week-2026-12-21', 'dp-month-2026-11']);
+  const old = { v: 1, periods: [{ key: '2026-12-30', from: '2026-12-30', to: '2026-12-30', all: [], byDiff: { 1: [], 2: [], 3: [], 4: [] } }] };
+  const writes = [];
+  const result = await publishMusicRankings({ mode: 'observe', selected: [], periods: new Map([
+    ['dp-day-2026-12-30', { key: '2026-12-30', from: '2026-12-30', to: '2026-12-30', all: [[1, 1, 1, 1]], byDiff: { 1: [[1, 1, 1]], 2: [], 3: [], 4: [] } }],
+  ]), getText: async (key) => key === 'data/music-ranking-dp-day.json' ? JSON.stringify(old) : null,
+  putText: async (...args) => { writes.push(args); return { ok: true }; }, log: quiet });
+  assert.equal(result.files.find((item) => item.key === 'data/music-ranking-dp-day.json').action, 'skip');
+  assert.equal(writes.length, 0);
+});
+
+test('수동 재계산은 선택한 기존 고정 기간만 교체한다', async () => {
+  const oldPeriod = { key: '2026-12-30', from: '2026-12-30', to: '2026-12-30', all: [], byDiff: { 1: [], 2: [], 3: [], 4: [] } };
+  const replacement = { ...oldPeriod, all: [[5, 2, 3, 4]], byDiff: { 1: [], 2: [], 3: [], 4: [[5, 2, 3]] } };
+  let saved;
+  const result = await publishMusicRankings({ mode: 'publish', selected: [{ mode: 'dp', type: 'day', period: { key: oldPeriod.key } }],
+    periods: new Map([['dp-day-2026-12-30', replacement]]), getText: async (key) => key === 'data/music-ranking-dp-day.json'
+      ? JSON.stringify({ v: 1, periods: [oldPeriod] }) : null,
+    putText: async (key, body) => { if (key === 'data/music-ranking-dp-day.json') saved = JSON.parse(body); return { ok: true }; }, log: quiet });
+  assert.equal(result.failures, 0);
+  assert.deepEqual(saved.periods[0].all, replacement.all);
 });
 
 test('production run uses injected fetch through actual R2/users helpers; forbidden legacy endpoints throw', async () => {

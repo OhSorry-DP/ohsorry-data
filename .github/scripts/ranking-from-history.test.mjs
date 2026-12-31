@@ -21,7 +21,7 @@ function calculate(entries, userRows = null) {
   const histories = new Map(entries.map(([id, rows]) => [id, normalized(rows)]));
   return buildHistoryRankings({ users, histories });
 }
-const chart = (result, song = 1, diff = 0) => result.charts.find((x) => x.song_id === song && x.diff === diff);
+const chart = (result, song = 1, diff = 0) => result.charts.find((x) => x.song_id === song && x.diff === diff) ?? { rows: [] };
 
 test('대표 행은 최고 EX의 가장 이른 날짜 행 전체를 선택한다', () => {
   const result = calculate([['u1', [
@@ -83,10 +83,10 @@ test('버전 33 늦은 업로드, 34 기록, 0/-1 포함 및 SP/DBR 제외', () 
   assert.equal(result.charts.some((x) => x.song_id === 3), false);
 });
 
-test('0 EX는 유효하고 반환 NULL은 실패하며 상위 100 밖 NULL은 무시한다', () => {
+test('0 EX는 유효하고 NULL EX는 랭킹에서 제외되며 상위 100 절단을 지킨다', () => {
   const zero = calculate([['zero', [sourceRow({ ex: 0 })]]]);
   assert.equal(chart(zero).rows[0].ex_score, 0);
-  assert.throws(() => calculate([['null', [sourceRow({ ex: null })]]]), /null ex_score/);
+  assert.deepEqual(chart(calculate([['null', [sourceRow({ ex: null })]]])).rows, []);
   const entries = [['top', [sourceRow({ ex: 1000 })]]];
   for (let i = 0; i < 100; i += 1) entries.push([`v${i}`, [sourceRow({ ex: 500, date: stamp(2) })]]);
   entries.push(['null-low', [sourceRow({ ex: null, date: stamp(3) })]]);

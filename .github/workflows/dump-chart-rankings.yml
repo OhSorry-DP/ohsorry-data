@@ -9,6 +9,11 @@ on:
   schedule:
     - cron: '*/30 * * * *'
   workflow_dispatch:
+    inputs:
+      music_recompute:
+        description: '뮤직 랭킹 재계산 기간 (예: dp-month:2026-11,sp-week:2026-12-14)'
+        required: false
+        type: string
 concurrency: { group: dump-chart-rankings, cancel-in-progress: false }
 permissions: { contents: read }
 jobs:
@@ -17,6 +22,7 @@ jobs:
     timeout-minutes: 120
     env:
       RANKING_HISTORY_MODE: ${{ vars.RANKING_HISTORY_MODE }}
+      MUSIC_RECOMPUTE: ${{ inputs.music_recompute }}
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
       SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
