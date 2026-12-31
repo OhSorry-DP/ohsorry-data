@@ -116,7 +116,7 @@ test('읽은 유저가 0명이면 삭제 없이 중단', async () => {
   assert.equal(d.호출.del.length, 0);
 });
 test('md5가 같으면 skip', async () => {
-  const 본문 = serializeDist([[null, 0.5]]);
+  const 본문 = serializeDist([[null, 0.5]], [{ id: 'A1', rate: 0.5, name: '' }]);
   const d = 의존성({ list: async () => ['user/A1.json'], getText: async (key) => key === 'user/A1.json' ? JSON.stringify({ user: { iidx_id: 'A1' }, dp: [], sp: [{ song_id: 10, diff: 2, ex_score: 80 }] }) : 의존성().getText(key), listEntries: async () => [{ key: 'dist/sp/10-2.json', etag: md5(본문) }] });
   const result = await run(d);
   assert.equal(result.skips, 1);

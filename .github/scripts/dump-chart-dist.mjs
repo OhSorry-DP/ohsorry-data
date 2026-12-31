@@ -191,7 +191,7 @@ export function noteCountFor(row, style, songsById, textageMeta) {
 }
 
 // 유저 덤프를 차트별 익명 실력대 표본으로 집계한다.
-export function buildDist({ users, rStarById, songsById, textageMeta }) {
+export function buildDist({ users, rStarById, songsById, textageMeta, namesByChart = null }) {
   const charts = new Map();
   for (const userDump of users) {
     const id = userDump?.user?.iidx_id;
@@ -215,17 +215,27 @@ export function buildDist({ users, rStarById, songsById, textageMeta }) {
       if (!charts.has(key)) charts.set(key, []);
       const style = key.startsWith('dist/dp/') ? 'dp' : 'sp';
       const r = style === 'sp' ? null : rStarById.get(id) ?? null;
-      charts.get(key).push([r === null ? null : Math.round(r * 100) / 100, Math.round(rawRate * 10000) / 10000]);
+      const rate = Math.round(rawRate * 10000) / 10000;
+      charts.get(key).push([r === null ? null : Math.round(r * 100) / 100, rate]);
+      if (style === 'sp' && namesByChart) {
+        if (!namesByChart.has(key)) namesByChart.set(key, []);
+        const rawName = userDump?.user?.dj_name;
+        namesByChart.get(key).push({ id: String(id).replace(/-/g, ''), rate, name: typeof rawName === 'string' ? rawName.trim() : '' });
+      }
     }
   }
   return charts;
 }
 
 // 표본을 규정된 순서로 정렬해 JSON 문자열로 만든다.
-export function serializeDist(samples) {
+export function serializeDist(samples, names) {
   const sorted = [...samples].sort((a, b) => b[1] - a[1]
     || (a[0] === null ? 1 : b[0] === null ? -1 : a[0] - b[0]));
-  return JSON.stringify({ v: 1, samples: sorted });
+  const body = { v: 1, samples: sorted };
+  if (names !== undefined) {
+    body.names = [...names].sort((a, b) => b.rate - a.rate || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)).slice(0, 12);
+  }
+  return JSON.stringify(body);
 }
 
 // R2 원천을 검증하고 분포 파일을 원격 저장소와 동기화한다.
@@ -261,8 +271,9 @@ export async function run({ dryRun = false, list: listFn = list, getText: read =
   // 유저 0명이면 원격 dist/ 전부가 삭제 대상이 되므로 쓰기 전에 멈춘다.
   if (!users.length) throw new Error('읽은 유저 덤프가 없습니다');
 
-  const dist = buildDist({ users, rStarById, songsById, textageMeta });
-  const bodies = new Map([...dist].map(([key, samples]) => [key, serializeDist(samples)]));
+  const namesByChart = new Map();
+  const dist = buildDist({ users, rStarById, songsById, textageMeta, namesByChart });
+  const bodies = new Map([...dist].map(([key, samples]) => [key, serializeDist(samples, namesByChart.get(key))]));
   const remoteEntries = await entriesFn('dist/');
   const remote = new Map(remoteEntries.map(({ key, etag }) => [key, etag]));
   let puts = 0, skips = 0, deletes = 0, failures = 0, bytes = 0;
