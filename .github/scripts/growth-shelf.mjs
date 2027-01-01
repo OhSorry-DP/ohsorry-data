@@ -1616,11 +1616,27 @@ function canonicalJson(value) {
     return `{${Object.keys(value).sort().map((key2) => `${JSON.stringify(key2)}:${canonicalJson(value[key2])}`).join(",")}}`;
   return JSON.stringify(value);
 }
+function sameJsonValue(a, b) {
+  if (Object.is(a, b)) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object" || Array.isArray(a) !== Array.isArray(b)) return false;
+  const ak = Object.keys(a), bk = Object.keys(b);
+  if (ak.length !== bk.length || ak.some((key2) => !Object.prototype.hasOwnProperty.call(b, key2))) return false;
+  return ak.every((key2) => sameJsonValue(a[key2], b[key2]));
+}
+function sameJsonBody(a, b) {
+  return sameJsonValue(a, b);
+}
+function personaOnlyChange(before, after) {
+  if (!before || !after || typeof before !== "object" || typeof after !== "object" || Array.isArray(before) || Array.isArray(after) || sameJsonValue(before, after)) return false;
+  const strip = (value) => Object.fromEntries(Object.entries(value).filter(([key2]) => key2 !== "persona" && key2 !== "spPersona"));
+  return sameJsonValue(strip(before), strip(after));
+}
 function generation(url) {
   return generations.get(url) || 0;
 }
 function nextGeneration(url) {
   sharedSelections.delete(url);
+  storedSelections.delete(url);
   const next = generation(url) + 1;
   generations.set(url, next);
   return next;
@@ -1645,7 +1661,7 @@ function safeStore(store, method, ...args) {
 function writeAtGeneration(url, expected, store, method, ...args) {
   return serializeWrite(
     url,
-    async () => generation(url) === expected ? safeStore(store, method, ...args) : null
+    async () => generation(url) === expected && !storedSelections.has(url) ? safeStore(store, method, ...args) : null
   );
 }
 function persistValue(url, expected, store, value, userId, appMode = isIidxApp()) {
@@ -1659,7 +1675,7 @@ function persistValue(url, expected, store, value, userId, appMode = isIidxApp()
     return writeAtGeneration(url, expected, store, "put", url, value);
   }
   return queueTask(async () => {
-    if (generation(url) !== expected || typeof store.batch !== "function") return null;
+    if (generation(url) !== expected || storedSelections.has(url) || typeof store.batch !== "function") return null;
     protect(userId);
     try {
       return await store.batch([{ type: "put", url, value }], {
@@ -2002,7 +2018,13 @@ async function cleanupAssets(store, now = Date.now) {
 function recordDependency(visit, url, options, body, etag, source, id, reusable = true) {
   if (typeof url === "string" && url.startsWith(RECOMMENDATION_PREFIX) || isSummaryShard(url) && !validSummaryDate(options.summaryDate)) return;
   if (!visitLive(visit) || visit.committedUrls.has(url)) return;
-  const saved = { body, etag, ...options.summaryDate !== void 0 ? { summaryDate: options.summaryDate } : {} };
+  const selected = snapshots.get(visit.id)?.get(url);
+  const saved = {
+    body,
+    etag,
+    ...selected?.absent ? { absent: selected.absent } : {},
+    ...options.summaryDate !== void 0 ? { summaryDate: options.summaryDate } : {}
+  };
   const dependencyKeys = dependencyKeysFor(url, options);
   if (!visit.urls.has(url))
     visit.urls.set(url, {
@@ -2021,10 +2043,10 @@ function recordDependency(visit, url, options, body, etag, source, id, reusable 
   }
   if (!snapshots.get(visit.id).has(url)) snapshots.get(visit.id).set(url, { ...saved });
   if (reusable && isSharedAssetUrl(url) && !url.includes("/lib/")) {
-    const selected = snapshots.get(visit.id).get(url), dependency = visit.urls.get(url);
+    const selected2 = snapshots.get(visit.id).get(url), dependency = visit.urls.get(url);
     if (dependency.startedGeneration === generation(url) && dependency.assetGeneration === activeGeneration) {
       sharedSelections.set(url, {
-        ...selected,
+        ...selected2,
         options: dependency.options,
         assetGeneration: dependency.assetGeneration,
         urlGeneration: dependency.startedGeneration,
@@ -2063,7 +2085,7 @@ function errorObject(value) {
   return value instanceof Error ? value : new Error(String(value));
 }
 function startCandidate(visit, url, dependency) {
-  if (!visitLive(visit) || visit.committedUrls.has(url)) return;
+  if (!visitLive(visit) || visit.committedUrls.has(url) || storedSelections.has(url)) return;
   const existing = visit.candidates.get(url);
   if (existing && existing.state !== "waiting") return;
   const shard = shardIdentity(url);
@@ -2149,10 +2171,11 @@ function startCandidate(visit, url, dependency) {
           candidate.state = "error";
           candidate.error = error(404);
         } else if (absence === "not-found" && supportsAbsence(url)) {
-          candidate.state = "put";
-          candidate.body = "";
+          candidate.state = dependency.saved.absent === "not-found" ? "unchanged" : "put";
+          candidate.body = candidate.state === "put" ? "" : null;
           candidate.etag = null;
           candidate.absent = "not-found";
+          candidate.summaryDate = dependency.summaryDate;
         } else if (isPermanentArrangeUrl(url, dependency.options.userId)) {
           const old = JSON.parse(dependency.saved.body);
           candidate.state = Array.isArray(old?.rows) && old.rows.length === 0 ? "unchanged" : "put";
@@ -2161,14 +2184,30 @@ function startCandidate(visit, url, dependency) {
           if (candidate.body && validate) validate(JSON.parse(candidate.body));
         } else candidate.state = "delete";
       } else if (response.status === 200) {
-        const body = await decodedResponseBody(response, decodeBody), value = json ? JSON.parse(body) : body;
-        if (validate) validate(value);
-        if (json) validateDynamicAsset(url, value);
-        candidate.etag = response.headers?.get?.("etag") || null;
-        if (body === dependency.saved.body && (!isSummaryShard(url) || sameSummaryDate(candidateDate, dependency.summaryDate))) candidate.state = "unchanged";
-        else {
+        const body = await decodedResponseBody(response, decodeBody);
+        const sameDate = !isSummaryShard(url) || sameSummaryDate(candidateDate, dependency.summaryDate);
+        if (body !== "" && body === dependency.saved.body && sameDate) {
+          candidate.etag = response.headers?.get?.("etag") || null;
+          candidate.state = "unchanged";
+        } else {
+          let value = body, previousValue, sameValue = false;
+          if (json) {
+            value = JSON.parse(body);
+            if (body !== dependency.saved.body) {
+              if (dependency.saved.body && body.length < 4e6 && dependency.saved.body.length < 4e6) {
+                previousValue = JSON.parse(dependency.saved.body);
+                sameValue = sameJsonBody(value, previousValue);
+              }
+            } else sameValue = true;
+          }
+          const personaOnly = !!json && !!dependency.userId && personaOnlyChange(previousValue, value);
+          if (validate) validate(value);
+          if (json) validateDynamicAsset(url, value);
+          candidate.etag = response.headers?.get?.("etag") || null;
           candidate.state = "put";
           candidate.body = body;
+          candidate.dataChanged = !sameValue || !sameDate;
+          candidate.personaOnly = candidate.dataChanged && personaOnly;
         }
       } else {
         candidate.state = "error";
@@ -2200,39 +2239,73 @@ function startCandidate(visit, url, dependency) {
 }
 async function load(url, options = {}) {
   if (typeof url === "string" && url.startsWith(RECOMMENDATION_PREFIX)) throw new TypeError("Unsupported asset URL");
+  let bypassHeld = false;
+  try {
+    bypassHeld = new URL(url, DATA_CDN_URL).searchParams.has("fresh");
+  } catch {
+  }
+  if (bypassHeld) storedSelections.delete(url);
+  const held = storedSelections.get(url);
+  if (held && !bypassHeld && (!isSummaryShard(url) || sameSummaryDate(held.summaryDate, options.summaryDate))) {
+    if (held.absent === "not-found") throw (options.error || ((status) => new Error(`HTTP ${status}`)))(404);
+    const value2 = options.json ? JSON.parse(held.body) : held.body;
+    if (options.validate) options.validate(value2);
+    if (options.json) validateDynamicAsset(url, value2);
+    return value2;
+  }
   const broker = workerBroker;
   if (broker && (isSharedAssetUrl(url) || isUserUrl(url, options.userId))) {
     const { snapshot: snapshot2, requestAsset, pending } = broker;
     let entry = snapshot2.entries.get(url);
+    let hasParsed = false;
+    let parsed;
     if (!entry) {
       let request = pending.get(url);
+      let ownsRequest = false;
       if (!request) {
+        ownsRequest = true;
         request = Promise.resolve().then(() => requestAsset({
           url,
           kind: options.json ? "json" : "text",
           visitId: snapshot2.visitId,
           generation: snapshot2.generation,
           summaryDate: options.summaryDate
-        })).then((result) => {
-          if (!result || typeof result.body !== "string" || result.etag !== null && typeof result.etag !== "string")
+        })).then((received) => {
+          const internal = received && received.entry && typeof received.hasParsed === "boolean";
+          const result2 = internal ? received.entry : received;
+          if (!result2 || typeof result2.body !== "string" || result2.etag !== null && typeof result2.etag !== "string")
             throw new TypeError("Invalid broker asset entry");
-          if (isSummaryShard(url) && !sameSummaryDate(result.summaryDate, options.summaryDate)) throw new TypeError("Broker summaryDate mismatch");
+          if (isSummaryShard(url) && !sameSummaryDate(result2.summaryDate, options.summaryDate)) throw new TypeError("Broker summaryDate mismatch");
           if (!snapshot2.entries.has(url)) snapshot2.entries.set(url, {
-            body: result.body,
-            etag: result.etag,
-            ...result.absent ? { absent: result.absent } : {},
-            ...result.summaryDate !== void 0 ? { summaryDate: result.summaryDate } : {}
+            body: result2.body,
+            etag: result2.etag,
+            ...result2.absent ? { absent: result2.absent } : {},
+            ...result2.summaryDate !== void 0 ? { summaryDate: result2.summaryDate } : {}
           });
-          return snapshot2.entries.get(url);
+          return {
+            entry: snapshot2.entries.get(url),
+            hasParsed: internal && received.hasParsed,
+            parsed: internal && received.hasParsed ? received.parsed : void 0,
+            receivedBody: result2.body
+          };
         });
         pending.set(url, request);
         request.then(() => pending.delete(url), () => pending.delete(url));
       }
-      entry = await request;
+      const result = await request;
+      entry = result.entry;
+      if (!ownsRequest || entry.body !== result.receivedBody) {
+        hasParsed = false;
+        parsed = void 0;
+      } else {
+        hasParsed = result.hasParsed;
+        parsed = result.parsed;
+      }
     }
     if (isSummaryShard(url) && !sameSummaryDate(entry.summaryDate, options.summaryDate)) throw error(404);
     if (entry.absent === "not-found") throw error(404);
-    const value2 = options.json ? JSON.parse(entry.body) : entry.body;
+    const value2 = hasParsed ? parsed : options.json ? JSON.parse(entry.body) : entry.body;
+    parsed = void 0;
     if (options.validate) options.validate(value2);
     return value2;
   }
@@ -2248,12 +2321,18 @@ async function load(url, options = {}) {
     decodeBody,
     userId,
     visitId = activeVisitId,
+    brokerValidation,
+    validateRemote,
     onSource,
     snapshot,
     brokerGuard
   } = options;
   const checkBroker = () => {
-    if (brokerGuard && !brokerGuard()) throw new Error("Stale asset request");
+    if (brokerGuard && !brokerGuard()) {
+      const failure = new Error("Stale asset request");
+      failure.assetLifecycle = true;
+      throw failure;
+    }
   };
   const visit = visits.get(visitId), id = isUserUrl(url, userId), shared = isSharedAssetUrl(url), fresh = (() => {
     try {
@@ -2281,7 +2360,43 @@ async function load(url, options = {}) {
     const value2 = json ? JSON.parse(body) : body;
     if (validate) validate(value2);
     if (json) validateDynamicAsset(url, value2);
+    if (brokerValidation && brokerGuard) {
+      checkBroker();
+      if (brokerValidation.url === url && brokerValidation.visitId === visitId && brokerValidation.assetGeneration === activeGeneration && brokerValidation.urlGeneration === generation(url) && brokerValidation.kind === (json ? "json" : "text") && brokerValidation.validate === validate && brokerValidation.dynamicChecked === json) {
+        brokerValidation.completed = {
+          url,
+          body,
+          visitId,
+          assetGeneration: activeGeneration,
+          urlGeneration: generation(url),
+          kind: json ? "json" : "text",
+          validate,
+          dynamicChecked: json
+        };
+      }
+    }
     return value2;
+  };
+  const validateBody = async (body) => {
+    if (typeof validateRemote !== "function" || !isSharedAssetUrl(url) || !json || body.length < 4e6)
+      return parse(body);
+    checkBroker();
+    await validateRemote({ url, kind: "json", body });
+    checkBroker();
+    if (brokerValidation && brokerGuard && brokerValidation.url === url && brokerValidation.visitId === visitId && brokerValidation.assetGeneration === activeGeneration && brokerValidation.urlGeneration === generation(url) && brokerValidation.kind === "json" && brokerValidation.validate === validate && brokerValidation.dynamicChecked) {
+      brokerValidation.completed = {
+        url,
+        body,
+        visitId,
+        assetGeneration: activeGeneration,
+        urlGeneration: generation(url),
+        kind: "json",
+        validate,
+        dynamicChecked: true,
+        remote: true
+      };
+    }
+    return void 0;
   };
   let readFailed = false;
   const source = (kind, body, etag2, successfulNetwork = false, reusable = true) => {
@@ -2342,7 +2457,7 @@ async function load(url, options = {}) {
       if (pendingUsers.has(groupId(userId))) throw error(404);
       if (generation(url) !== started2) throw error(404);
       const body2 = '{"rows":[]}';
-      const value3 = parse(body2);
+      const value3 = await validateBody(body2);
       const record2 = { body: body2, etag: null, savedAt: now(), usedAt: now(), userId: groupId(userId) };
       if (readFailed) {
       } else if (brokerGuard) {
@@ -2368,13 +2483,22 @@ async function load(url, options = {}) {
       const absentRecord = { body: "", etag: null, savedAt: now(), usedAt: now(), absent: "not-found", ...id ? { userId: id } : {} };
       if (!readFailed && (shared || id) && (!isSummaryShard(url) || validSummaryDate(options.summaryDate))) await persistValue(url, started2, store, absentRecord, id, appMode);
       source("network", "", null, true);
-      if (visitLive(visit)) snapshots.get(visit.id).set(url, { ...absentRecord });
+      if (visitLive(visit)) {
+        snapshots.get(visit.id).set(url, { ...absentRecord });
+        const dependency = visit.urls.get(url);
+        if (dependency) dependency.saved = {
+          body: "",
+          etag: null,
+          absent: "not-found",
+          ...options.summaryDate !== void 0 ? { summaryDate: options.summaryDate } : {}
+        };
+      }
       throw error(404);
     }
     if (!response.ok) throw error(response.status);
     const body = await decodedResponseBody(response, decodeBody);
     checkBroker();
-    const value2 = parse(body), etag2 = response.headers?.get?.("etag") || null;
+    const value2 = await validateBody(body), etag2 = response.headers?.get?.("etag") || null;
     const meta = id && !fresh ? { userId: id } : {};
     const record = {
       body,
@@ -2390,11 +2514,11 @@ async function load(url, options = {}) {
         checkBroker();
         if (generation(url) !== started2 || typeof store.batch !== "function") return;
         const controller = new AbortController();
-        const work = { controller, valid: brokerGuard };
+        const work = { controller, valid: () => brokerGuard() && !storedSelections.has(url) };
         brokerWrites.add(work);
         const signal = {
           get aborted() {
-            return controller.signal.aborted || !brokerGuard();
+            return controller.signal.aborted || !brokerGuard() || storedSelections.has(url);
           },
           addEventListener: (...args) => controller.signal.addEventListener(...args)
         };
@@ -2435,7 +2559,7 @@ async function load(url, options = {}) {
         ...saved.summaryDate !== void 0 ? { summaryDate: saved.summaryDate } : {}
       });
       const dependency2 = visit.urls.get(url);
-      if (dependency2) dependency2.saved = { body: "", etag: null, ...saved.summaryDate !== void 0 ? { summaryDate: saved.summaryDate } : {} };
+      if (dependency2) dependency2.saved = { body: "", etag: null, absent: "not-found", ...saved.summaryDate !== void 0 ? { summaryDate: saved.summaryDate } : {} };
     }
     const dependency = visitLive(visit) ? visit.urls.get(url) : null;
     if (dependency && !visit.candidates.has(url)) {
@@ -2459,8 +2583,9 @@ async function load(url, options = {}) {
   }
   let value;
   try {
-    value = parse(saved.body);
-  } catch {
+    value = await validateBody(saved.body);
+  } catch (failure) {
+    if (failure?.assetLifecycle) throw failure;
     const started2 = generation(url);
     if (brokerGuard) return network();
     await writeAtGeneration(url, started2, store, "delete", url);
@@ -2476,6 +2601,7 @@ async function load(url, options = {}) {
     generation(url) === savedGeneration && activeGeneration === savedAssetGeneration
   );
   const started = generation(url);
+  if (brokerGuard && visit?.committedUrls.has(url)) return value;
   if (!brokerGuard && !(now() - (saved.usedAt || 0) < DAY_MS))
     await writeAtGeneration(url, started, store, "put", url, { ...saved, usedAt: now() });
   if (id) {
@@ -2544,7 +2670,7 @@ function cachedFetchText(url, options) {
 function cachedFetchJson(url, options) {
   return load(url, { ...options, json: true });
 }
-var LEDGER_KEY, DAY_MS, CLEANUP_EVERY_MS, CLEANUP_STAMP_KEY, IDB_OPEN_TIMEOUT_MS, IDB_OP_TIMEOUT_MS, MAX_USER_COUNT, MAX_USER_BYTES, MAX_SHARED_COUNT, MAX_SHARED_BYTES, DOC_GIST_IDS, INF_RELEASE_API, USER_PATHS, SHELF_LIB_URL2, RECOMMENDATION_PREFIX, CACHE_URLS, pendingRevalidations, revalidationOwners, generations, visits, protectedUsers, pendingUsers, snapshots, sharedSelections, documentLibs, brokerWrites, workerBroker, activeVisitId, activeGeneration, cleanupScheduled, dbPromise, globalWriteQueue, noopStore, indexedDbStore, localStamp;
+var LEDGER_KEY, DAY_MS, CLEANUP_EVERY_MS, CLEANUP_STAMP_KEY, IDB_OPEN_TIMEOUT_MS, IDB_OP_TIMEOUT_MS, MAX_USER_COUNT, MAX_USER_BYTES, MAX_SHARED_COUNT, MAX_SHARED_BYTES, DOC_GIST_IDS, INF_RELEASE_API, USER_PATHS, SHELF_LIB_URL2, RECOMMENDATION_PREFIX, CACHE_URLS, pendingRevalidations, revalidationOwners, generations, visits, protectedUsers, pendingUsers, snapshots, sharedSelections, storedSelections, documentLibs, brokerWrites, workerBroker, activeVisitId, activeGeneration, cleanupScheduled, dbPromise, globalWriteQueue, noopStore, indexedDbStore, localStamp;
 var init_asset_cache = __esm({
   "services/asset-cache.js"() {
     init_config2();
@@ -2618,6 +2744,7 @@ var init_asset_cache = __esm({
     pendingUsers = /* @__PURE__ */ new Set();
     snapshots = /* @__PURE__ */ new Map();
     sharedSelections = /* @__PURE__ */ new Map();
+    storedSelections = /* @__PURE__ */ new Map();
     documentLibs = /* @__PURE__ */ new Map();
     brokerWrites = /* @__PURE__ */ new Set();
     workerBroker = null;
@@ -2938,7 +3065,7 @@ var init_live_fresh = __esm({
 });
 
 // services/loaders.js
-var SP_FALLBACK_TIER_URL3, RECS_PHYS_MANIFEST_SHA256, RECS_PHYS_V4_MANIFEST_SHA256, RECS_PHYS_ACTIVE_DP_VERSION, SP_PHYS_AXES, SP_PHYS_VERSIONS, SP_PHYS_UNITS, RECS_PHYS_AXES, RECS_PHYS_VERSIONS, RECS_PHYS_V3_AXES, RECS_PHYS_V3_VERSIONS, RECS_PHYS_V3_UNITS, RECS_PHYS_V4_VERSIONS, RECS_PHYS_V4_CONFIG, RECS_PHYS_UNITS, RECS_PHYS_EXPECTED_CONTRACT, RECS_PHYS_USER_VERSIONS;
+var SP_FALLBACK_TIER_URL3, MUSIC_RANKING_URLS, RECS_PHYS_MANIFEST_SHA256, RECS_PHYS_V4_MANIFEST_SHA256, RECS_PHYS_ACTIVE_DP_VERSION, SP_PHYS_AXES, SP_PHYS_VERSIONS, SP_PHYS_UNITS, RECS_PHYS_AXES, RECS_PHYS_VERSIONS, RECS_PHYS_V3_AXES, RECS_PHYS_V3_VERSIONS, RECS_PHYS_V3_UNITS, RECS_PHYS_V4_VERSIONS, RECS_PHYS_V4_CONFIG, RECS_PHYS_UNITS, RECS_PHYS_EXPECTED_CONTRACT, RECS_PHYS_USER_VERSIONS;
 var init_loaders = __esm({
   "services/loaders.js"() {
     init_config2();
@@ -2946,6 +3073,8 @@ var init_loaders = __esm({
     init_asset_cache();
     init_helpers();
     SP_FALLBACK_TIER_URL3 = DATA_CDN_URL + "data/sp-fallback-tier.json";
+    MUSIC_RANKING_URLS = Object.freeze(Object.fromEntries(["DP", "SP", "ALL"].flatMap((mode) => ["day", "week", "month"].map((period) => [mode + ":" + period, DATA_CDN_URL + `data/music-ranking-${mode.toLowerCase()}-${period}.json`]))));
+    for (const url of Object.values(MUSIC_RANKING_URLS)) CACHE_URLS.add(url);
     RECS_PHYS_MANIFEST_SHA256 = "6449b622c6d5fa19869ec4bb77fc342a96b2b96db2e614c7d55f708034aac1ee";
     RECS_PHYS_V4_MANIFEST_SHA256 = "ad2fbcda73c9524a2120b1154749ddc504251e46837f96ce25111b5a383a94b5";
     RECS_PHYS_ACTIVE_DP_VERSION = /^[a-f0-9]{64}$/.test(RECS_PHYS_V4_MANIFEST_SHA256 || "") ? "v4" : "v2";
@@ -5533,23 +5662,27 @@ function shelfDpBaseGroups(gameLevel, zasaCharts, ratings, textageSongs) {
   };
   for (const c of zasaCharts) if (c.gameLevel === gameLevel) add(c.level);
   for (const r of ratings) if (r.gameLevel === gameLevel) add(r.zasaLevel);
-  const ratingIndex = /* @__PURE__ */ new Map();
-  for (const row of ratings) {
-    if (!row?.title || !row.diff) continue;
-    const key2 = JSON.stringify([ratingKeyOf(row, normTitle, { source: "AC" }), row.diff]);
-    if (!ratingIndex.has(key2)) ratingIndex.set(key2, row);
-  }
-  const zasaIndex = /* @__PURE__ */ new Map();
-  for (const row of zasaCharts) {
-    if (!row?.title || !row.diff) continue;
-    const key2 = JSON.stringify([normTitle(row.title), row.diff]);
-    if (!zasaIndex.has(key2)) zasaIndex.set(key2, row);
-  }
+  let ratingIndex;
+  let zasaIndex;
   for (const id of Object.keys(textageSongs)) {
     if (!/^\d+$/.test(id)) continue;
     const meta = textageSongs[id];
     const chart = [{ field: "DN", diff: "NORMAL" }, { field: "DH", diff: "HYPER" }, { field: "DA", diff: "ANOTHER" }, { field: "DX", diff: "LEGGENDARIA" }].find((item) => meta?.levels?.[item.field] === gameLevel);
     if (!chart) continue;
+    if (!ratingIndex) {
+      ratingIndex = /* @__PURE__ */ new Map();
+      for (const row of ratings) {
+        if (!row?.title || !row.diff) continue;
+        const key3 = JSON.stringify([ratingKeyOf(row, normTitle, { source: "AC" }), row.diff]);
+        if (!ratingIndex.has(key3)) ratingIndex.set(key3, row);
+      }
+      zasaIndex = /* @__PURE__ */ new Map();
+      for (const row of zasaCharts) {
+        if (!row?.title || !row.diff) continue;
+        const key3 = JSON.stringify([normTitle(row.title), row.diff]);
+        if (!zasaIndex.has(key3)) zasaIndex.set(key3, row);
+      }
+    }
     const title = String(meta.title || "").replace(/<[^>]*>/g, "");
     const key2 = ratingKeyOf({ title, diff: chart.diff, textage_song_id: id }, normTitle);
     const rating = ratingIndex.get(JSON.stringify([key2, chart.diff]));
@@ -5639,6 +5772,10 @@ function resolveShelfDisplay({ document: document2, identity, baseValue, allowed
   const key2 = makeOverrideKey(identity);
   if (!key2 || identity.gameLevel !== 11 && identity.gameLevel !== 12 || identity.playStyle === "SP" && typeof baseValue !== "string" && baseValue !== null || identity.playStyle === "DP" && typeof baseValue !== "number" && baseValue !== null) {
     return cautionRequested ? { value: baseValue, hasOverride: false, finalCaution: false } : { value: baseValue, hasOverride: false };
+  }
+  const overrides = document2?.overrides;
+  if (!overrides || !Object.prototype.hasOwnProperty.call(overrides, key2)) {
+    return cautionRequested ? { value: baseValue, hasOverride: false, finalCaution: identity.playStyle === "SP" && defaultCaution === true } : { value: baseValue, hasOverride: false };
   }
   const sp = identity.playStyle === "SP";
   const bucketId = sp ? typeof baseValue === "string" ? baseValue : "unclassified" : typeof baseValue === "number" && Number.isFinite(baseValue) ? `zasa:${baseValue}` : "unclassified";
